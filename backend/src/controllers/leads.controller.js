@@ -83,8 +83,8 @@ async function createLead(req, res) {
       return error(res, result.message, result.statusCode || 400);
     }
 
-    // Log activity
-    await activityService.logLeadCreated(result.lead, req.user);
+    // (the Activity Timeline entry is written by leadsService.createLead, so
+    // the Teams bot and any other non-HTTP caller leave the same trail)
 
     logger.info('Lead created', {
       leadId: result.lead.id,
@@ -121,30 +121,10 @@ async function updateLead(req, res) {
       return error(res, result.message, result.statusCode || 400);
     }
 
-    // Log status change if status was updated
-    if (req.body.status && req.body.status !== currentLead.lead.status) {
-      await activityService.logLeadStatusChanged(
-        result.lead,
-        req.user,
-        currentLead.lead.status,
-        req.body.status
-      );
-    }
+    // (status, assignment and general-change timeline entries are all written
+    // by leadsService.updateLead, so every caller leaves the same trail)
 
-    // (assignment changes are logged to the Activity Timeline by leadsService)
-
-    // Log general update — only fields whose value really changed, with readable labels.
-    // Status and assignment have their own timeline entries, so they are not repeated here.
-    const changes = describeLeadChanges(currentLead.lead, result.lead, Object.keys(req.body));
-    if (changes.length > 0) {
-      await activityService.logLeadUpdated(result.lead, req.user, changes);
-    }
-
-    logger.info('Lead updated', {
-      leadId: result.lead.id,
-      changedFields: changes.map((c) => c.field),
-      userId: req.user.id,
-    });
+    logger.info('Lead updated', { leadId: result.lead.id, userId: req.user.id });
 
     return success(res, result.lead, 'Lead updated successfully');
   } catch (err) {
@@ -281,32 +261,7 @@ async function reassignLead(req, res) {
  */
 async function getAssignableUsers(req, res) {
   try {
-    const { id: callerId, organizationId, role } = req.user;
-    const prisma = require('../utils/prisma');
-
-    // sales_user always assigns leads to themselves — no dropdown needed
-    if (role === 'sales_user') {
-      return success(res, []);
-    }
-
-    let where = {
-      organizationId,
-      role: 'sales_user',
-      isActive: true,
-    };
-
-    // Manager can only assign to their own direct reports
-    if (role === 'manager') {
-      where.managerId = callerId;
-    }
-
-    const users = await prisma.user.findMany({
-      where,
-      select: { id: true, name: true, email: true, avatarUrl: true },
-      orderBy: { name: 'asc' },
-    });
-
-    return success(res, users);
+    return success(res, await leadsService.getAssignableUsers(req.user));
   } catch (err) {
     logger.error('getAssignableUsers error', { error: err.message, userId: req.user.id });
     return error(res, 'Failed to fetch assignable users', 500);

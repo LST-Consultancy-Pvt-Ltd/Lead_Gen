@@ -35,27 +35,28 @@ function _parseDateRange(query) {
 
 /**
  * Build role-scoped WHERE fragments for leads and opportunities.
- *   sales_user → own records only
- *   manager    → self + direct reports
- *   admin      → whole organisation
+ *
+ * Visibility comes from buildLeadScope — the same rule the Leads list, search,
+ * activities and the Teams bot use. Analytics used to carry its own
+ * assignedToId-based rule, which ignored leads a manager created; the dashboard
+ * total and the Leads page then disagreed for the same person.
+ *
+ * Each scope is wrapped in `AND` on purpose. Widgets spread these fragments and
+ * add keys of their own, and _wStuckDeals adds an `OR` — spreading a bare scope
+ * would let that `OR` overwrite the scope's own, silently widening it.
  */
 async function _buildScope(user) {
-  const { getTeamMemberIds, ADMIN_ROLES } = require('../middleware/rbac');
+  const { getTeamMemberIds, buildLeadScope, buildOpportunityScope } = require('../middleware/rbac');
   const orgId = user.organizationId;
   const ids = await getTeamMemberIds(user);
+  // getTeamMemberIds returns a manager's reports without the manager
   const userIds = ids.includes(user.id) ? ids : [user.id, ...ids];
-  const isAll = ADMIN_ROLES.includes(user.role);
-  const assigned = isAll
-    ? {}
-    : user.role === 'sales_user'
-      ? { assignedToId: user.id }
-      : { assignedToId: { in: userIds } };
 
   return {
     orgId,
     userIds,
-    leadWhere: { organizationId: orgId, ...assigned },
-    oppWhere: { organizationId: orgId, ...assigned },
+    leadWhere: { AND: [buildLeadScope(user)] },
+    oppWhere: { AND: [buildOpportunityScope(user)] },
   };
 }
 

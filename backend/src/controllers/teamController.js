@@ -139,7 +139,7 @@ async function inviteUser(req, res) {
 
 async function updateUser(req, res) {
   try {
-    const { role, isActive, name } = req.body;
+    const { role, isActive, name, managerId } = req.body;
     const target = await findManageableUser(req.user, req.params.id);
     if (!target) return error(res, 'User not found', 404);
     if (target.id === req.user.id && isActive === false) return error(res, 'Cannot disable your own account', 422);
@@ -149,17 +149,47 @@ async function updateUser(req, res) {
       return error(res, 'Managers cannot change user roles', 403);
     }
 
+    // Re-parenting a sales executive. Until this existed, managerId could only
+    // be set at invite time, so a rep could never be moved to another manager
+    // and buildLeadScope stayed stuck with whatever was chosen on day one.
+    // Same rules as the invite path: admins only, sales executives only, and
+    // the new parent must be a real active manager in this organisation.
+    let newManagerId;
+    if (managerId !== undefined) {
+      if (!ADMIN_ROLES.includes(req.user.role)) {
+        return error(res, 'Only an admin can change a user\'s manager', 403);
+      }
+      if ((role || target.role) !== 'sales_user') {
+        return error(res, 'Only sales executives report to a manager', 422);
+      }
+      if (!managerId) {
+        newManagerId = null;
+      } else if (managerId === target.id) {
+        return error(res, 'A user cannot be their own manager', 422);
+      } else {
+        const mgr = await prisma.user.findFirst({
+          where: { id: managerId, organizationId: req.user.organizationId, role: 'manager', isActive: true },
+          select: { id: true },
+        });
+        if (!mgr) return error(res, 'Manager not found', 422);
+        newManagerId = mgr.id;
+      }
+    }
+
     const updateData = {
       ...(role && { role, roleChangedAt: new Date() }),
       ...(isActive !== undefined && { isActive }),
       ...(isActive === false && { refreshToken: null }),
       ...(name && { name }),
+      // Promoting out of sales clears the reporting line, as the invite path does
+      ...(role && role !== 'sales_user' && { managerId: null }),
+      ...(newManagerId !== undefined && { managerId: newManagerId }),
     };
 
     const user = await prisma.user.update({
       where: { id: req.params.id },
       data: updateData,
-      select: { id: true, name: true, email: true, role: true, isActive: true },
+      select: { id: true, name: true, email: true, role: true, isActive: true, managerId: true },
     });
     // Role change or deactivation signs the user out on every device
     if (role || isActive === false) await revokeAllSessions(user.id);

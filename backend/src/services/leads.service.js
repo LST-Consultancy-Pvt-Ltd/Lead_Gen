@@ -9,6 +9,7 @@ const activityService = require('./activity.service');
 const { buildLeadScope, scopeLeadWhere, canAssignLeadTo, canAccessLead, ADMIN_ROLES } = require('../middleware/rbac');
 const { toList, ownerWhere, followUpWhere } = require('../utils/leadFilters');
 const { normalizeStatus, statusWhere } = require('../utils/leadStatus');
+const { describeLeadChanges } = require('../utils/leadChangeSummary');
 
 // Display names for a set of user ids (used in the assignment note)
 const userNames = async (ids) => {
@@ -145,6 +146,21 @@ class LeadsService {
       and.push({ OR: or });
     }
 
+    // Date range. `dateField` is allow-listed because the value can originate
+    // from a parsed message — "leads created in 2026" vs "follow-ups next month"
+    // ask about different columns.
+    const { createdFrom, createdTo } = queryParams;
+    if (createdFrom || createdTo) {
+      const allowed = ['createdAt', 'updatedAt', 'followUpDate', 'lastContactedDate'];
+      const field = allowed.includes(queryParams.dateField) ? queryParams.dateField : 'createdAt';
+      and.push({
+        [field]: {
+          ...(createdFrom ? { gte: new Date(createdFrom) } : {}),
+          ...(createdTo ? { lt: new Date(createdTo) } : {}),
+        },
+      });
+    }
+
     if (and.length) where.AND = and;
 
     // Search across multiple fields
@@ -159,6 +175,25 @@ class LeadsService {
     }
 
     return scopeLeadWhere(user, where);
+  }
+
+  /**
+   * Who this user may hand a lead to.
+   *   sales_user → nobody (their leads are always their own)
+   *   manager    → their own active reports
+   *   admin      → every active sales user in the organisation
+   * Shared by the web "Assign to" dropdown and the Teams card, so the two can
+   * never offer different people.
+   */
+  async getAssignableUsers(user) {
+    if (user.role === 'sales_user') return [];
+    const where = { organizationId: user.organizationId, role: 'sales_user', isActive: true };
+    if (user.role === 'manager') where.managerId = user.id;
+    return prisma.user.findMany({
+      where,
+      select: { id: true, name: true, email: true, avatarUrl: true },
+      orderBy: { name: 'asc' },
+    });
   }
 
   /**
@@ -306,7 +341,14 @@ class LeadsService {
             ...(data.contactPhone ? [{ contactPhone: data.contactPhone }] : []),
           ].filter(Boolean),
         },
-        select: { id: true, companyName: true, organizationId: true, assignedToId: true, createdById: true },
+        select: {
+          id: true, companyName: true, organizationId: true, assignedToId: true, createdById: true,
+          // canAccessLead reads these two to apply the manager rules; without
+          // them every manager check silently sees undefined and a duplicate
+          // is hidden from someone who is allowed to see it.
+          assignedTo: { select: { managerId: true } },
+          createdBy: { select: { managerId: true } },
+        },
       });
       if (exactMatch) {
         possibleDuplicate = redactDuplicate(exactMatch, user);
@@ -319,7 +361,11 @@ class LeadsService {
             organizationId: user.organizationId,
             companyName: { contains: data.companyName, mode: 'insensitive' },
           },
-          select: { id: true, companyName: true, organizationId: true, assignedToId: true, createdById: true },
+          select: {
+            id: true, companyName: true, organizationId: true, assignedToId: true, createdById: true,
+            assignedTo: { select: { managerId: true } },
+            createdBy: { select: { managerId: true } },
+          },
         });
         if (similar) {
           possibleDuplicate = redactDuplicate(similar, user);
@@ -408,6 +454,12 @@ class LeadsService {
         },
       },
     });
+
+    // Activity Timeline. This used to live in leads.controller, which meant a
+    // caller that did not come through HTTP — the Teams bot — produced a lead
+    // with an empty timeline. The entry belongs with the write, so every door
+    // leaves the same trail.
+    await activityService.logLeadCreated(lead, user);
 
     // Created for someone else → Activity Timeline entry for the new owner
     if (lead.assignedToId && lead.assignedToId !== user.id) {
@@ -753,6 +805,21 @@ class LeadsService {
       }
     }
 
+    // Activity Timeline, moved here from leads.controller for the same reason
+    // as on create: a caller that is not an HTTP request — the Teams bot —
+    // otherwise changed a lead and left no trace on its timeline.
+    // Assignment has its own entry above, so it is not repeated here.
+    const before = accessCheck.lead;
+    try {
+      if (data.status && normalizeStatus(data.status) !== normalizeStatus(before.status)) {
+        await activityService.logLeadStatusChanged(lead, user, before.status, data.status);
+      }
+      const changes = describeLeadChanges(before, lead, Object.keys(data));
+      if (changes.length) await activityService.logLeadUpdated(lead, user, changes);
+    } catch (logErr) {
+      logger.warn('Lead update timeline entry failed (non-fatal)', { leadId, error: logErr.message });
+    }
+
     dashboardEvents.notifyOrg(user.organizationId, 'lead');
     return { success: true, lead };
   }
@@ -1024,33 +1091,43 @@ class LeadsService {
   /**
    * Get leads statistics
    */
-  async getLeadStats(user) {
-    // Same role scope as the leads list (admin: org, manager: created/assigned, rep: assigned)
-    const where = buildLeadScope(user);
+  /**
+   * Counts over the same scope and filters as getLeads, so a summary and the
+   * list behind it can never disagree. Callers that pass nothing get the whole
+   * scope, as before.
+   */
+  async getLeadStats(user, queryParams = {}) {
+    const where = await this.buildLeadFilters(user, queryParams);
+    const and = (extra) => ({ AND: [where, extra] });
 
-    const [
-      totalLeads,
-      newLeads,
-      contactedLeads,
-      qualifiedLeads,
-      hotLeads,
-      warmLeads,
-    ] = await Promise.all([
+    const [total, statusRows, intentRows] = await Promise.all([
       prisma.lead.count({ where }),
-      prisma.lead.count({ where: { ...where, status: 'new' } }),
-      prisma.lead.count({ where: { ...where, status: 'contacted' } }),
-      prisma.lead.count({ where: { ...where, status: 'qualified' } }),
-      prisma.lead.count({ where: { ...where, intentLevel: 'hot' } }),
-      prisma.lead.count({ where: { ...where, intentLevel: 'warm' } }),
+      prisma.lead.groupBy({ by: ['status'], where, _count: { _all: true } }),
+      prisma.lead.groupBy({ by: ['intentLevel'], where, _count: { _all: true } }),
+    ]);
+
+    const byStatus = {};
+    for (const r of statusRows) byStatus[normalizeStatus(r.status) || 'unknown'] = r._count._all;
+    const byIntent = {};
+    for (const r of intentRows) byIntent[r.intentLevel || 'unknown'] = r._count._all;
+
+    const [newLeads, contactedLeads, qualifiedLeads] = await Promise.all([
+      prisma.lead.count({ where: and({ status: 'new' }) }),
+      prisma.lead.count({ where: and({ status: 'contacted' }) }),
+      prisma.lead.count({ where: and({ status: 'qualified' }) }),
     ]);
 
     return {
-      totalLeads,
+      total,
+      byStatus,
+      byIntent,
+      // kept for the existing dashboard callers
+      totalLeads: total,
       newLeads,
       contactedLeads,
       qualifiedLeads,
-      hotLeads,
-      warmLeads,
+      hotLeads: byIntent.hot || 0,
+      warmLeads: byIntent.warm || 0,
     };
   }
 }

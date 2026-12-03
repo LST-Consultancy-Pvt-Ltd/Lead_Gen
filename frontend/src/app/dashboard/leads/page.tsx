@@ -7,6 +7,7 @@ import { leadsApi, usersApi, dropdownsApi, api } from '../../../lib/api';
 import { Badge, Avatar, /* ScoreRing, */ Spinner, EmptyState, Pagination } from '../../../components/ui';
 import { CreateLeadModal, LEAD_CREATE_DRAFT_ID } from '../../../components/crm/CreateLeadModal';
 import { loadDraft } from '../../../lib/formDraft';
+import { loadViewState, saveViewState, stringList } from '../../../lib/viewState';
 import { RoleGuard } from '../../../components/common/RoleGuard';
 import { usePermissions } from '../../../lib/rbac';
 import { usePermissions as useAuthPermissions } from '../../../store/authStore';
@@ -51,42 +52,111 @@ function followUpParams(buckets: string[]) {
     : {};
 }
 
+/** sessionStorage id for the list's filters, sort and paging. */
+const LEADS_VIEW_ID = 'leads-list';
+
+interface LeadsView {
+  page: number;
+  limit: number;
+  search: string;
+  statusFilter: string[];
+  ownerFilter: string[];
+  followUpFilter: string[];
+  sourceFilter: string[];
+  sortBy: string;
+  sortDir: 'asc' | 'desc';
+}
+
+const DEFAULT_VIEW: LeadsView = {
+  page: 1,
+  limit: 10,
+  search: '',
+  statusFilter: [],
+  ownerFilter: [],
+  followUpFilter: [],
+  sourceFilter: [],
+  sortBy: 'createdAt',
+  sortDir: 'desc',
+};
+
+/**
+ * The view the page opens on.
+ *
+ * Deep links from the dashboard — /dashboard/leads?followUp=overdue&owner=<id>,
+ * ?source=LinkedIn — ask for one particular list, so they win. With no deep link
+ * the view this tab was last left on comes back, which is what makes opening a
+ * lead and returning keep every dropdown as it was; failing that, the defaults.
+ *
+ * The query string is read from `window` rather than with useSearchParams so the
+ * page needs no Suspense boundary, and values off storage are re-checked here —
+ * they are whatever was in the tab, not something to trust blindly.
+ */
+function readInitialView(userId: string | null | undefined): LeadsView {
+  if (typeof window === 'undefined') return DEFAULT_VIEW;
+
+  const q = new URLSearchParams(window.location.search);
+  const list = (key: string) =>
+    (q.get(key) ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+
+  const followUpFilter = list('followUp').filter((v) => FOLLOW_UP_OPTIONS.some((o) => o.value === v));
+  // Owner ids are checked against the team list once it loads, not here —
+  // an id the viewer may not see is already refused by the API.
+  const ownerFilter = list('owner');
+  const sourceFilter = list('source');
+  const statusFilter = list('status');
+
+  if (followUpFilter.length || ownerFilter.length || sourceFilter.length || statusFilter.length) {
+    return { ...DEFAULT_VIEW, followUpFilter, ownerFilter, sourceFilter, statusFilter };
+  }
+
+  const saved = loadViewState<Partial<LeadsView>>(userId, LEADS_VIEW_ID);
+  if (!saved) return DEFAULT_VIEW;
+
+  const positiveInt = (v: unknown, fallback: number) =>
+    typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : fallback;
+
+  return {
+    page: positiveInt(saved.page, DEFAULT_VIEW.page),
+    limit: positiveInt(saved.limit, DEFAULT_VIEW.limit),
+    search: typeof saved.search === 'string' ? saved.search : DEFAULT_VIEW.search,
+    statusFilter: stringList(saved.statusFilter) ?? DEFAULT_VIEW.statusFilter,
+    ownerFilter: stringList(saved.ownerFilter) ?? DEFAULT_VIEW.ownerFilter,
+    followUpFilter: (stringList(saved.followUpFilter) ?? DEFAULT_VIEW.followUpFilter)
+      .filter((v) => FOLLOW_UP_OPTIONS.some((o) => o.value === v)),
+    sourceFilter: stringList(saved.sourceFilter) ?? DEFAULT_VIEW.sourceFilter,
+    sortBy: typeof saved.sortBy === 'string' ? saved.sortBy : DEFAULT_VIEW.sortBy,
+    sortDir: saved.sortDir === 'asc' || saved.sortDir === 'desc' ? saved.sortDir : DEFAULT_VIEW.sortDir,
+  };
+}
+
 export default function LeadsPage() {
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(10);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string[]>([]);
-  const [ownerFilter, setOwnerFilter] = useState<string[]>([]);
-  const [followUpFilter, setFollowUpFilter] = useState<string[]>([]);
-  const [sourceFilter, setSourceFilter] = useState<string[]>([]);
-  const [sortBy, setSortBy] = useState('createdAt');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const user = useAuthStore((s) => s.user);
+
+  // Resolved once, before the first render, so the list never fetches or flashes
+  // the default view on the way to the restored one.
+  const [initialView] = useState(() => readInitialView(user?.id));
+
+  const [page, setPage] = useState(initialView.page);
+  const [limit, setLimit] = useState(initialView.limit);
+  const [search, setSearch] = useState(initialView.search);
+  const [statusFilter, setStatusFilter] = useState<string[]>(initialView.statusFilter);
+  const [ownerFilter, setOwnerFilter] = useState<string[]>(initialView.ownerFilter);
+  const [followUpFilter, setFollowUpFilter] = useState<string[]>(initialView.followUpFilter);
+  const [sourceFilter, setSourceFilter] = useState<string[]>(initialView.sourceFilter);
+  const [sortBy, setSortBy] = useState(initialView.sortBy);
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>(initialView.sortDir);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
 
-  // Deep links from the dashboard, e.g. /dashboard/leads?followUp=overdue&owner=<id>
-  // or ?source=LinkedIn. Read on mount rather than with useSearchParams so the
-  // page needs no Suspense boundary.
+  // Save the view on every change, so leaving the page — opening a lead, then
+  // Back to Leads — returns to the same filters, sort and page.
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search);
-    const list = (key: string) =>
-      (q.get(key) ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+    saveViewState<LeadsView>(user?.id, LEADS_VIEW_ID, {
+      page, limit, search, statusFilter, ownerFilter, followUpFilter, sourceFilter, sortBy, sortDir,
+    });
+  }, [user?.id, page, limit, search, statusFilter, ownerFilter, followUpFilter, sourceFilter, sortBy, sortDir]);
 
-    const buckets = list('followUp').filter((v) => FOLLOW_UP_OPTIONS.some((o) => o.value === v));
-    if (buckets.length) setFollowUpFilter(buckets);
-
-    // Owner ids are checked against the team list once it loads, not here —
-    // an id the viewer may not see is already refused by the API.
-    const owner = list('owner');
-    if (owner.length) setOwnerFilter(owner);
-
-    const source = list('source');
-    if (source.length) setSourceFilter(source);
-
-    const status = list('status');
-    if (status.length) setStatusFilter(status);
-  }, []);
   useEffect(() => setMounted(true), []);
   const [selectedLeads, setSelectedLeads] = useState<Set<string>>(new Set());
   const [assignOpen, setAssignOpen] = useState(false);
@@ -118,7 +188,6 @@ export default function LeadsPage() {
 
   const permissions = usePermissions();
   const authPerms = useAuthPermissions();
-  const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
 
   // Session expired while the Create Lead form was open → reopen it with the saved draft
@@ -775,7 +844,7 @@ export default function LeadsPage() {
                     </th>
                   )}
                   <th className="px-4 py-3.5 text-left text-[11px] font-semibold text-ink-3 uppercase tracking-[0.08em] whitespace-nowrap">
-                    {permissions.canDeleteLead ? 'View | Edit | Delete' : 'View | Edit'}
+                    Action
                   </th>
                   <th
                     className="px-4 py-3.5 text-left text-[11px] font-semibold text-ink-3 uppercase tracking-[0.08em] whitespace-nowrap cursor-pointer select-none hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
@@ -862,23 +931,23 @@ export default function LeadsPage() {
                       </td>
                     )}
                     <td className="px-4 py-3.5">
-                      <div className="flex items-center gap-1.5">
-                        <Link href={`/dashboard/leads/${l.id}`} className="w-8 h-8 rounded-lg flex items-center justify-center bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 transition-colors" title="View" aria-label="View">
-                          <Eye size={14} />
+                      <div className="flex items-center gap-1">
+                        <Link href={`/dashboard/leads/${l.id}`} className="w-6 h-6 rounded-md flex items-center justify-center bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 transition-colors" title="View" aria-label="View">
+                          <Eye size={12} />
                         </Link>
                         {(permissions.canEditAllLeads || (permissions.canEditOwnLeads && l.assignedTo?.id === user?.id)) && (
-                          <Link href={`/dashboard/leads/${l.id}?edit=1`} className="w-8 h-8 rounded-lg flex items-center justify-center bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20 transition-colors" title="Edit" aria-label="Edit">
-                            <Edit2 size={13} />
+                          <Link href={`/dashboard/leads/${l.id}?edit=1`} className="w-6 h-6 rounded-md flex items-center justify-center bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20 transition-colors" title="Edit" aria-label="Edit">
+                            <Edit2 size={11} />
                           </Link>
                         )}
                         <RoleGuard permission="canDeleteLead">
                           <button
                             onClick={() => handleDelete(l.id)}
-                            className="w-8 h-8 rounded-lg flex items-center justify-center bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-colors"
+                            className="w-6 h-6 rounded-md flex items-center justify-center bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-colors"
                             title="Delete"
                             aria-label="Delete"
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={11} />
                           </button>
                         </RoleGuard>
                       </div>

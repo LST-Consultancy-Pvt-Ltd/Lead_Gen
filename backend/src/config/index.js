@@ -40,4 +40,13 @@ module.exports = {
   apollo: {
     apiKey: process.env.APOLLO_API_KEY,
   },
+  // Microsoft Teams bot. Disabled unless TEAMS_BOT_ENABLED=true, so a deployment
+  // without Azure credentials boots exactly as before.
+  teams: {
+    enabled: process.env.TEAMS_BOT_ENABLED === 'true',
+    appId: process.env.MICROSOFT_APP_ID,
+    appPassword: process.env.MICROSOFT_APP_PASSWORD,
+    tenantId: process.env.MICROSOFT_APP_TENANT_ID,
+    appType: process.env.MICROSOFT_APP_TYPE || 'SingleTenant',
+  },
 };

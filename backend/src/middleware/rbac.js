@@ -79,6 +79,10 @@ function buildLeadScope(user) {
         { createdById: user.id },
         { assignedToId: user.id },
         { assignedTo: { managerId: user.id } },
+        // A lead one of their reps created stays theirs even after it is
+        // reassigned elsewhere — without this the manager loses sight of work
+        // their own team brought in.
+        { createdBy: { managerId: user.id } },
       ],
     };
   }
@@ -154,7 +158,8 @@ function canAccessLead(user, lead) {
   if (user.role === 'manager') {
     return lead.createdById === user.id
       || lead.assignedToId === user.id
-      || (lead.assignedTo?.managerId === user.id);
+      || (lead.assignedTo?.managerId === user.id)
+      || (lead.createdBy?.managerId === user.id);
   }
   return lead.assignedToId === user.id;
 }
@@ -229,39 +234,6 @@ const checkPermission = (permissionCheck) => {
 };
 
 /**
- * buildOrganizationFilter(user)
- * Returns a Prisma `where` clause scoping data to what the user may see:
- *   org_admin / super_admin → whole organization
- *   manager                 → own records + all direct team-member records
- *   sales_user              → only records assigned to themselves
- */
-async function buildOrganizationFilter(user) {
-  const prismaClient = require('../utils/prisma');
-
-  if (ADMIN_ROLES.includes(user.role)) {
-    return { organizationId: user.organizationId };
-  }
-
-  if (user.role === 'manager') {
-    const teamMembers = await prismaClient.user.findMany({
-      where: { managerId: user.id, organizationId: user.organizationId },
-      select: { id: true },
-    });
-    const teamMemberIds = teamMembers.map((m) => m.id);
-    return {
-      organizationId: user.organizationId,
-      OR: [
-        { assignedToId: { in: [...teamMemberIds, user.id] } },
-        { assignedToId: null },
-      ],
-    };
-  }
-
-  // sales_user
-  return { organizationId: user.organizationId, assignedToId: user.id };
-}
-
-/**
  * getTeamMemberIds(user)
  * Returns an array of user IDs that the given user is allowed to manage.
  *   org_admin / super_admin → all users in org
@@ -331,7 +303,6 @@ module.exports = {
   authorizeRole,
   ADMIN_ROLES,
   MANAGER_AND_ABOVE,
-  buildOrganizationFilter,
   getTeamMemberIds,
   buildLeadScope,
   andScope,

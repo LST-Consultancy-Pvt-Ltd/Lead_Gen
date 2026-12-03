@@ -90,6 +90,17 @@ export default function TeamPage() {
     },
   });
 
+  // Moving a rep to another manager changes who can see their leads, so the
+  // lead lists and dashboards have to be refetched too, not just the team list.
+  const managerMutation = useMutation({
+    mutationFn: ({ id, managerId }: { id: string; managerId: string }) => teamApi.update(id, { managerId: managerId || null }),
+    onSuccess: () => {
+      ['team', 'users-filter', 'users', 'team-members', 'leads', 'analytics'].forEach(k => qc.invalidateQueries({ queryKey: [k] }));
+      toast.success('Manager updated');
+    },
+    onError: (err: any) => toast.error(err.response?.data?.message || 'Failed to change manager'),
+  });
+
   const members: any[] = data?.items ?? [];
   const invitations: any[] = Array.isArray(invitationsData) ? invitationsData : [];
   const isReadOnly = !permissions.canManageUsers;
@@ -383,7 +394,7 @@ export default function TeamPage() {
                 </colgroup>
                 <thead className="bg-slate-50 dark:bg-surface-2">
                   <tr className="border-b border-line">
-                    {['User', 'Role', 'Status', /* 'Leads', */ 'Last Login', ...(isReadOnly ? [] : ['Actions'])].map(h => (
+                    {['User', 'Role', 'Manager', 'Status', 'Last Login', ...(isReadOnly ? [] : ['Actions'])].map(h => (
                       <th key={h} className={thCls}>{h}</th>
                     ))}
                   </tr>
@@ -403,6 +414,28 @@ export default function TeamPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3.5"><RolePill role={m.role} label={getRoleLabel(m.role)} /></td>
+                      <td className="px-4 py-3.5">
+                        {m.role !== 'sales_user' ? (
+                          <span className="text-xs text-ink-3">&mdash;</span>
+                        ) : permissions.canManageUsers && authPerms.isAdmin ? (
+                          <Select
+                            title="Reports to"
+                            className="input text-xs h-8 py-0"
+                            value={m.managerId || ''}
+                            disabled={managerMutation.isPending}
+                            onChange={e => managerMutation.mutate({ id: m.id, managerId: e.target.value })}
+                          >
+                            <option value="">No manager</option>
+                            {managers.map((mg: any) => (
+                              <option key={mg.id} value={mg.id}>{mg.name}</option>
+                            ))}
+                          </Select>
+                        ) : (
+                          <span className="text-xs text-ink-2">
+                            {managers.find((mg: any) => mg.id === m.managerId)?.name || <span className="text-ink-3">&mdash;</span>}
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-3.5">
                         <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold ${m.isActive ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-slate-400/10 text-ink-3'}`}>
                           <span className={`w-1.5 h-1.5 rounded-full ${m.isActive ? 'bg-emerald-500' : 'bg-slate-400'}`} />

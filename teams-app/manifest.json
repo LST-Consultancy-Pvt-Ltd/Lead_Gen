@@ -1,0 +1,66 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.30/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.30",
+  "version": "1.0.2",
+  "id": "dc0ad14d-4286-4d8f-8afb-a6595561e608",
+  "developer": {
+    "name": "LST Consultancy",
+    "websiteUrl": "https://lstconsultancy.com",
+    "privacyUrl": "https://lstconsultancy.com/privacy",
+    "termsOfUseUrl": "https://lstconsultancy.com/terms"
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "name": {
+    "short": "LeadForge",
+    "full": "LeadForge AI"
+  },
+  "description": {
+    "short": "Create and track leads in LeadForge without leaving Teams.",
+    "full": "LeadForge brings your CRM into Teams. Ask for the leads you need \u2014 today's follow-ups, last month's qualified leads, a team member's pipeline \u2014 and create or update leads from a card. What you can see in Teams is exactly what your LeadForge role already allows: admins see the whole organisation, managers see their team's leads, and sales executives see the leads assigned to them."
+  },
+  "accentColor": "#4F46E5",
+  "bots": [
+    {
+      "botId": "dc0ad14d-4286-4d8f-8afb-a6595561e608",
+      "scopes": [
+        "personal",
+        "team"
+      ],
+      "supportsFiles": false,
+      "isNotificationOnly": false,
+      "commandLists": [
+        {
+          "scopes": [
+            "personal",
+            "team"
+          ],
+          "commands": [
+            {
+              "title": "help",
+              "description": "Show what the bot can do"
+            },
+            {
+              "title": "my leads",
+              "description": "Leads assigned to you"
+            },
+            {
+              "title": "follow ups",
+              "description": "Who you need to follow up with today"
+            },
+            {
+              "title": "add lead",
+              "description": "Create a new lead"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "supportsChannelFeatures": "tier1",
+  "validDomains": [
+    "1ml8bv4c-4000.inc1.devtunnels.ms"
+  ]
+}

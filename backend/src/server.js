@@ -30,6 +30,7 @@ const searchRoutes = require('./routes/search');
 const settingsRoutes = require('./routes/settings');
 const emailTemplateRoutes = require('./routes/emailTemplates');
 const webhookRoutes = require('./routes/webhooks.routes');
+const teamsRoutes = require('./routes/teams.routes');
 
 const app = express();
 
@@ -90,6 +91,12 @@ app.use('/api/search', searchRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/email-templates', emailTemplateRoutes);
 app.use('/api/webhooks', webhookRoutes); // PUBLIC — provider callbacks (SignalHire), no auth
+// PUBLIC — Bot Framework verifies its own request signatures; our JWT does not
+// apply. Only mounted when Azure credentials are configured.
+if (config.teams.enabled) {
+  app.use('/api/teams', teamsRoutes);
+  logger.info('Teams bot endpoint mounted at /api/teams/messages');
+}
 
 // ── Error Handling ────────────────────────────────────────────────────────
 app.use(notFound);

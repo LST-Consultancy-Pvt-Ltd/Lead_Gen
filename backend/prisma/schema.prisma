@@ -115,6 +115,9 @@ model User {
   role           Role      @default(sales_user)
   avatarUrl      String?
   googleId       String?   @unique
+  // Microsoft Teams link: the AAD object id carried on every Teams activity,
+  // which is what maps a Teams sender to this user.
+  microsoftId    String?   @unique
   isActive       Boolean   @default(true)
   lastLoginAt    DateTime?
   refreshToken   String? // legacy single-session token; only read to migrate old logins to UserSession

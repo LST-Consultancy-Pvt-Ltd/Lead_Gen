@@ -30,6 +30,7 @@ const RELS = {
   opportunity: (r) => opportunities.find((o) => o.id === r.opportunityId) || null,
   leads: (r) => leads.filter((l) => l.accountId === r.id),
   assignedTo: (r) => users.find((u) => u.id === r.assignedToId) || null,
+  createdBy: (r) => users.find((u) => u.id === r.createdById) || null,
 };
 
 const OPS = ['in', 'notIn', 'contains', 'gte', 'gt', 'lte', 'lt', 'not', 'equals'];
@@ -70,6 +71,15 @@ const table = (rows) => ({
   findFirst: async ({ where } = {}) => { const r = rows().find((x) => matches(x, where)); return r ? { ...r } : null; },
   findUnique: async ({ where }) => { const r = rows().find((x) => matches(x, where)); return r ? { ...r } : null; },
   count: async ({ where } = {}) => rows().filter((r) => matches(r, where)).length,
+  // enough of groupBy for the stats counts: one key, _count._all
+  groupBy: async ({ by, where } = {}) => {
+    const key = by[0];
+    const tally = new Map();
+    for (const r of rows().filter((x) => matches(x, where))) {
+      tally.set(r[key] ?? null, (tally.get(r[key] ?? null) || 0) + 1);
+    }
+    return [...tally].map(([v, n]) => ({ [key]: v, _count: { _all: n } }));
+  },
 });
 const writable = (rows, onWrite) => ({
   ...table(rows),
