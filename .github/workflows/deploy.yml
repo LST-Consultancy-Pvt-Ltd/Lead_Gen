@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TEST_DIR: /root/Lead_Gen_Test
+  TEST_DIR: /docker/Lead_Gen_Test
   MAIN_BACKUP_DIR: /root/Lead_Gen
 
 jobs:

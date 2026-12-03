@@ -190,7 +190,7 @@ concurrency:
   cancel-in-progress: false           # queue; never kill a running build
 
 env:                                  # CONFIG: branch → directory
-  TEST_DIR: /root/Lead_Gen_Test
+  TEST_DIR: /docker/Lead_Gen_Test
   MAIN_BACKUP_DIR: /root/Lead_Gen
 
 jobs:
