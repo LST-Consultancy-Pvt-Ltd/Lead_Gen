@@ -30,7 +30,10 @@ const searchRoutes = require('./routes/search');
 const settingsRoutes = require('./routes/settings');
 const emailTemplateRoutes = require('./routes/emailTemplates');
 const webhookRoutes = require('./routes/webhooks.routes');
-const teamsRoutes = require('./routes/teams.routes');
+// NOTE: teams.routes is NOT required here. It builds a Bot Framework
+// credential factory at import time, which throws when the Azure app
+// credentials are absent -- killing the whole API before config.teams.enabled
+// is ever consulted. It is required lazily below, inside that flag.
 
 const app = express();
 
@@ -94,7 +97,8 @@ app.use('/api/webhooks', webhookRoutes); // PUBLIC — provider callbacks (Signa
 // PUBLIC — Bot Framework verifies its own request signatures; our JWT does not
 // apply. Only mounted when Azure credentials are configured.
 if (config.teams.enabled) {
-  app.use('/api/teams', teamsRoutes);
+  // eslint-disable-next-line global-require
+  app.use('/api/teams', require('./routes/teams.routes'));
   logger.info('Teams bot endpoint mounted at /api/teams/messages');
 }
 
