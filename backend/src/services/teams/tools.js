@@ -16,6 +16,7 @@
 const prisma = require('../../utils/prisma');
 const { can } = require('../../middleware/rbac');
 const leadsService = require('../leads.service');
+const invitationService = require('../invitation.service');
 const { resolvePeriod, describeRange } = require('../../utils/datePeriod');
 
 const TZ_OFFSET = -330; // IST
@@ -384,6 +385,90 @@ const TOOLS = {
     },
   },
 
+  invite_user: {
+    permission: can.inviteUser,                  // manager and above
+    schema: {
+      name: 'invite_user',
+      description: "Invite someone to join LeadForge by email. They get an invitation link and pick their own password; no account exists until they accept. Say which role they are being invited as. Call it once WITHOUT confirm to see who would be invited and as what, then again with confirm true once the user has said yes — an invitation email goes out and cannot be unsent.",
+      parameters: {
+        type: 'object',
+        properties: {
+          email: { type: 'string', description: 'Email address to invite' },
+          role: {
+            type: 'string',
+            enum: ['sales_user', 'manager', 'org_admin'],
+            description: 'Role they join as. A manager can only invite sales_user.',
+          },
+          name: { type: 'string', description: 'Their name, if the user gave one' },
+          managerName: { type: 'string', description: 'Who a new sales_user should report to, as the user said it. Ignored for other roles; a manager inviting always gets themselves.' },
+          confirm: { type: 'boolean', description: 'Only true after the user has seen the details and said yes.' },
+        },
+        required: ['email', 'role'],
+      },
+    },
+    async run(user, args) {
+      const email = String(args.email || '').trim().toLowerCase();
+      const role = String(args.role || '').trim();
+      if (!email.includes('@')) return { error: 'That does not look like an email address.' };
+
+      // Refused here rather than inside the service, so the model is told the
+      // rule instead of just being handed a failure.
+      if (!can.inviteRole(user, role)) {
+        return { error: 'Managers can only invite sales executives. A manager or admin has to be invited by an admin.' };
+      }
+
+      // A name is how the user refers to the manager; the id is what the
+      // invitation needs. Resolved inside their own team, like reassign does.
+      let managerId = null;
+      let managerLabel = null;
+      const managerName = String(args.managerName || '').trim();
+      if (role === 'sales_user' && managerName && user.role !== 'manager') {
+        const people = await prisma.user.findMany({
+          where: {
+            organizationId: user.organizationId,
+            isActive: true,
+            role: 'manager',
+            name: { contains: managerName, mode: 'insensitive' },
+          },
+          select: { id: true, name: true },
+          take: 10,
+        });
+        if (!people.length) return { error: `No manager called "${managerName}" in your team.` };
+        if (people.length > 1) {
+          return {
+            needsChoice: 'manager',
+            matches: people.map((u) => ({ managerName: u.name })),
+            note: 'Several managers match. Ask the user which one.',
+          };
+        }
+        managerId = people[0].id;
+        managerLabel = people[0].name;
+      } else if (role === 'sales_user' && user.role === 'manager') {
+        managerLabel = user.name;
+      }
+
+      if (args.confirm !== true) {
+        return {
+          confirmationRequired: true,
+          invite: { email, role, name: args.name || null, reportsTo: managerLabel },
+          note: 'Nothing has been sent. Show the user the address and the role, say the invitation email goes out as soon as they confirm, and wait for a clear yes before calling invite_user again with confirm true.',
+        };
+      }
+
+      const result = await invitationService.sendInvitation(user, { email, role, name: args.name, managerId });
+      if (!result.success) return { error: result.message };
+
+      return {
+        invited: true,
+        email,
+        role,
+        reportsTo: managerLabel,
+        expiresAt: new Date(result.invitation.expiresAt).toISOString().slice(0, 10),
+        note: 'The invitation email has been sent. They have 48 hours to accept it.',
+      };
+    },
+  },
+
   delete_lead: {
     permission: can.deleteLead,                  // admin only, same as the web app
     schema: {
@@ -478,6 +563,7 @@ const CANNOT = {
   reassign_lead: 'change who a lead is assigned to — not to themselves, and not to anyone else',
   open_create_lead_form: 'create leads',
   delete_lead: 'delete leads',
+  invite_user: 'invite people to LeadForge',
 };
 
 function unavailableFor(user) {

@@ -201,6 +201,15 @@ const can = {
 
   manageUsers: (user) => ADMIN_ROLES.includes(user.role),
 
+  // Inviting is wider than managing: a manager may bring in their own sales
+  // executives, but only an admin may create another manager or admin.
+  inviteUser: (user) => MANAGER_AND_ABOVE.includes(user.role),
+
+  inviteRole: (user, role) => {
+    if (!can.inviteUser(user)) return false;
+    return user.role === 'manager' ? role === 'sales_user' : true;
+  },
+
   manageCampaigns: (user) => MANAGER_AND_ABOVE.includes(user.role),
 
   viewOrgAnalytics: (user) => MANAGER_AND_ABOVE.includes(user.role),

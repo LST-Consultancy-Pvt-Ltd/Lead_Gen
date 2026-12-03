@@ -8,6 +8,7 @@ const bcrypt = require('bcryptjs');
 const prisma = require('../utils/prisma');
 const config = require('../config');
 const emailService = require('../services/emailService');
+const invitationService = require('../services/invitation.service');
 const { success, error } = require('../utils/response');
 const logger = require('../utils/logger');
 const { getOwnedUserIds } = require('./teamController');
@@ -23,82 +24,17 @@ const { createSession } = require('../services/sessionService');
  */
 async function sendInvitation(req, res) {
   try {
-    const { email, role, name } = req.body;
-    const caller = req.user;
+    const { email, role, name, managerId } = req.body;
 
-    // Role gate
-    if (caller.role === 'sales_user') {
-      return error(res, 'Sales users cannot send invitations', 403);
-    }
-    if (caller.role === 'manager' && role !== 'sales_user') {
-      return error(res, 'Managers can only invite sales users', 403);
-    }
-    if (!['manager', 'sales_user', 'org_admin', 'super_admin'].includes(role)) {
-      return error(res, 'Invalid role', 400);
-    }
+    const result = await invitationService.sendInvitation(req.user, { email, role, name, managerId });
+    if (!result.success) return error(res, result.message, result.status || 400);
 
-    // Check if user already exists in org
-    const existingUser = await prisma.user.findFirst({
-      where: { email, organizationId: caller.organizationId },
-    });
-    if (existingUser) {
-      return error(res, 'A user with this email already exists in your organization', 400);
-    }
-
-    // Determine managerId
-    let managerId = caller.role === 'manager' ? caller.id : (req.body.managerId || null);
-    if (role !== 'sales_user') managerId = null;
-    if (managerId && caller.role !== 'manager') {
-      // The chosen manager must be an active manager inside the caller's own team
-      const owned = await getOwnedUserIds(caller);
-      const mgr = owned.has(managerId) && await prisma.user.findFirst({
-        where: { id: managerId, organizationId: caller.organizationId, role: 'manager' },
-      });
-      if (!mgr) return error(res, 'Selected manager is not in your team', 403);
-    }
-
-    // Generate fresh secure token
-    const token = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000); // 48 hours
-
-    // Delete any previous invitation (pending, accepted, or expired) so we can create a fresh one
-    await prisma.invitation.deleteMany({
-      where: { organizationId: caller.organizationId, email },
-    });
-
-    const invitation = await prisma.invitation.create({
-      data: {
-        organizationId: caller.organizationId,
-        email,
-        role,
-        invitedById: caller.id,
-        managerId,
-        token,
-        status: 'pending',
-        expiresAt,
-      },
-    });
-
-    // Send invitation email — fire and forget so SMTP delays never block the response
-    const inviteLink = `${config.frontendUrl}/auth/accept-invite?token=${token}`;
-    const org = await prisma.organization.findUnique({ where: { id: caller.organizationId }, select: { name: true } });
-    emailService.sendInvitationEmail({
-      inviterName: caller.name,
-      inviterRole: caller.role,
-      inviteeEmail: email,
-      inviteeRole: role,
-      organizationName: org ? org.name : caller.organizationId,
-      invitationLink: inviteLink,
-      expiresAt: new Date(expiresAt).toLocaleString(),
-    }).catch(emailErr => logger.warn('Invitation email failed (non-fatal)', { error: emailErr.message }));
-
-    logger.info('Invitation sent', { invitationId: invitation.id, email, role, sentBy: caller.id });
-
+    const { invitation, inviteLink } = result;
     return success(res, {
       id: invitation.id,
-      email,
-      role,
-      expiresAt,
+      email: invitation.email,
+      role: invitation.role,
+      expiresAt: invitation.expiresAt,
       inviteLink: config.env !== 'production' ? inviteLink : undefined,
     }, 'Invitation sent successfully', 201);
   } catch (err) {
