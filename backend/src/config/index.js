@@ -48,5 +48,10 @@ module.exports = {
     appPassword: process.env.MICROSOFT_APP_PASSWORD,
     tenantId: process.env.MICROSOFT_APP_TENANT_ID,
     appType: process.env.MICROSOFT_APP_TYPE || 'SingleTenant',
+    // Domains that are the same company. Entra may report one person by their
+    // mailbox address on one domain and their sign-in name on another, so a
+    // LeadForge account on either has to count as the same human.
+    emailDomains: (process.env.TEAMS_EMAIL_DOMAINS || 'lstconsultancy.com,lstconsultancy.net')
+      .split(',').map((d) => d.trim().toLowerCase()).filter(Boolean),
   },
 };

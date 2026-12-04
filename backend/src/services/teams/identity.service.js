@@ -13,6 +13,7 @@
 
 const { TeamsInfo } = require('botbuilder');
 const prisma = require('../../utils/prisma');
+const config = require('../../config');
 const logger = require('../../utils/logger');
 
 /** Reasons a Teams sender cannot act, with the message the user should see. */
@@ -35,6 +36,47 @@ async function teamsEmail(context) {
     logger.warn('Teams getMember failed', { err: err.message });
     return null;
   }
+}
+
+/**
+ * The addresses that could stand for this person in LeadForge: the one Entra
+ * gave us, then the same local part on each sibling company domain.
+ *
+ * LST runs both lstconsultancy.com and lstconsultancy.net. Entra reports a
+ * person by their mailbox address when they have one and by their sign-in name
+ * when they do not, so the same human arrives as .com one day and .net the
+ * next. Both have to find the same LeadForge row.
+ *
+ * The domain list is an allow-list on purpose. Matching a local part against
+ * any domain at all would let aditi.kokate@anywhere-else.com walk into the CRM
+ * as Aditi.
+ */
+function emailCandidates(email) {
+  const at = email.lastIndexOf('@');
+  if (at < 1) return [email];
+
+  const local = email.slice(0, at);
+  const domain = email.slice(at + 1);
+  const siblings = config.teams.emailDomains;
+  if (!siblings.includes(domain)) return [email];
+
+  return [email, ...siblings.filter((d) => d !== domain).map((d) => `${local}@${d}`)];
+}
+
+/**
+ * The LeadForge user for a Teams address. Tries the exact address first, so an
+ * account that really is on that domain always wins over a sibling-domain
+ * namesake.
+ */
+async function findByEmail(email) {
+  for (const candidate of emailCandidates(email)) {
+    const hit = await prisma.user.findFirst({
+      where: { email: { equals: candidate, mode: 'insensitive' } },
+      include: { organization: true },
+    });
+    if (hit) return hit;
+  }
+  return null;
 }
 
 /**
@@ -62,13 +104,17 @@ async function resolveUser(context) {
     const email = await teamsEmail(context);
     if (!email) return { denied: DENY.unknown };
 
-    user = await prisma.user.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' } },
-      include: { organization: true },
-    });
+    user = await findByEmail(email);
     if (!user) {
-      logger.info('Teams sender has no LeadForge account', { email, aadObjectId });
+      logger.info('Teams sender has no LeadForge account', {
+        email, aadObjectId, tried: emailCandidates(email),
+      });
       return { denied: DENY.unknown };
+    }
+    if (user.email.toLowerCase() !== email) {
+      logger.info('Matched Teams sender on a sibling company domain', {
+        userId: user.id, teamsEmail: email, leadforgeEmail: user.email,
+      });
     }
 
     // Link for next time. A second Teams account claiming the same LeadForge
@@ -91,4 +137,4 @@ async function resolveUser(context) {
   return { user };
 }
 
-module.exports = { resolveUser, DENY };
+module.exports = { resolveUser, emailCandidates, DENY };

@@ -15,11 +15,11 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      POSTGRES_DB: ${POSTGRES_DB:-leadforge}
+      POSTGRES_DB: ${POSTGRES_DB:-leadforge_staging}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-leadforge}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-leadforge_staging}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -49,9 +49,12 @@ services:
     environment:
       NODE_ENV: production
       PORT: 4000
-      # These override whatever is in .env so the app talks to the compose
-      # services by their internal hostnames.
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-leadforge}?schema=public
+      # Overrides whatever DATABASE_URL is in .env. Built from the POSTGRES_*
+      # vars so it can never drift from the database the postgres service
+      # actually creates, and the host is the compose service name — .env's
+      # DATABASE_URL points at a developer's local Postgres, which is
+      # unreachable from inside this network.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-leadforge_staging}?schema=public
       REDIS_URL: redis://redis:6379
     depends_on:
       postgres:
