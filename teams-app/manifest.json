@@ -1,8 +1,8 @@
 {
   "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.30/MicrosoftTeams.schema.json",
   "manifestVersion": "1.30",
-  "version": "1.0.2",
-  "id": "dc0ad14d-4286-4d8f-8afb-a6595561e608",
+  "version": "1.0.3",
+  "id": "d0c03f70-4c30-47f3-ab75-8a80aaf84344",
   "developer": {
     "name": "LST Consultancy",
     "websiteUrl": "https://lstconsultancy.com",
@@ -24,7 +24,7 @@
   "accentColor": "#4F46E5",
   "bots": [
     {
-      "botId": "dc0ad14d-4286-4d8f-8afb-a6595561e608",
+      "botId": "d0c03f70-4c30-47f3-ab75-8a80aaf84344",
       "scopes": [
         "personal",
         "team"
