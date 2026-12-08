@@ -533,8 +533,11 @@ const TOOLS = {
         properties: {
           companyName: { type: 'string' },
           contactName: { type: 'string' },
+          contactTitle: { type: 'string', description: "The contact's job title, e.g. VP of Engineering. Only applied when it matches one of the organisation's own designations." },
           contactEmail: { type: 'string' },
           contactPhone: { type: 'string' },
+          location: { type: 'string', description: 'Where the company is. Matched against the organisation\'s own locations when it has any configured; otherwise taken as typed.' },
+          keyword: { type: 'string', description: 'Product or technology the lead is about, e.g. NetSuite, SuiteCommerce' },
         },
       },
     },

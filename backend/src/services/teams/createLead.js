@@ -15,12 +15,12 @@ const { createLeadCard, duplicateCard } = require('./cards');
 /** Same required set as the web Create Lead modal. */
 function missingFields(v) {
   const missing = [];
-  if (!v.contactName?.trim()) missing.push('Contact name');
-  if (!v.leadType?.trim()) missing.push('Lead type');
-  if (!v.status?.trim()) missing.push('Status');
-  if (!v.contactEmail?.trim() && !v.contactPhone?.trim()) missing.push('Email or phone');
+  if (!v.contactName?.trim()) missing.push('Contact Name');
+  if (!v.leadType?.trim()) missing.push('Lead Type');
+  if (!v.status?.trim()) missing.push('Lead Status');
+  if (!v.contactEmail?.trim() && !v.contactPhone?.trim()) missing.push('Email or Phone');
   if (v.status?.toLowerCase() === 'disqualified' && (v.disqualificationReason || '').trim().length < 10) {
-    missing.push('Disqualification reason (at least 10 characters)');
+    missing.push('Disqualification Reason (at least 10 characters)');
   }
   return missing;
 }
