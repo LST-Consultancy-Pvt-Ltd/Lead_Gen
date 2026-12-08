@@ -28,6 +28,12 @@ const SEEDED_VALUES = Object.fromEntries(
   DEFAULT_DROPDOWN_SEEDS.map(({ category, values }) => [category, values]),
 );
 
+/**
+ * Categories behind a field the create form will not submit without. These can
+ * never be allowed to render empty -- see `choicesFor`.
+ */
+const REQUIRED_CATEGORIES = ['lead_type', 'lead_status'];
+
 const CARD = 'application/vnd.microsoft.card.adaptive';
 const attach = (card) => ({ contentType: CARD, content: card });
 
@@ -38,10 +44,15 @@ const attach = (card) => ({ contentType: CARD, content: card });
  *
  * Inactive rows are read as well as active ones, because "this organisation
  * has no values for the category" and "an admin turned every value off" are
- * different situations that both arrive as an empty list. Only the first one
- * is seeded over; turning values off is a deliberate act and is honoured.
+ * different situations that both arrive as an empty list. Turning values off
+ * is a deliberate act and is honoured -- but only for optional fields, which
+ * `choiceField` removes from the card entirely. A REQUIRED field has no such
+ * escape: it is always rendered, so an empty one is a dropdown that will not
+ * open guarding a field the form refuses to submit without. There is no way
+ * out of that from inside Teams, so required categories named in `required`
+ * always fall back to the seeded values.
  */
-async function choicesFor(organizationId, categories) {
+async function choicesFor(organizationId, categories, required = []) {
   const rows = await prisma.dropdownConfig.findMany({
     where: { organizationId, category: { in: categories } },
     orderBy: [{ category: 'asc' }, { displayOrder: 'asc' }],
@@ -58,11 +69,16 @@ async function choicesFor(organizationId, categories) {
     if (r.isDefault) out[r.category].default = r.value;
   }
 
+  const mustHaveChoices = new Set(required);
   for (const c of categories) {
-    if (configured.has(c) || out[c].choices.length || !SEEDED_VALUES[c]) continue;
+    if (out[c].choices.length || !SEEDED_VALUES[c]) continue;
+    // Rows exist but every one is switched off: honoured for optional fields,
+    // overridden for required ones so the form stays submittable.
+    if (configured.has(c) && !mustHaveChoices.has(c)) continue;
     out[c].choices = SEEDED_VALUES[c].map((v) => ({ title: v, value: v }));
     logger.warn('Teams card fell back to seeded dropdown values', {
       organizationId, category: c, count: out[c].choices.length,
+      reason: configured.has(c) ? 'all values inactive on a required field' : 'category not configured',
     });
   }
 
@@ -104,10 +120,31 @@ const choice = (id, { choices, default: def }, placeholder, prefill) => {
 const choiceField = (labelText, id, cfg, placeholder, prefill) =>
   (cfg.choices.length ? [label(labelText), choice(id, cfg, placeholder, prefill)] : []);
 
-const section = (title) => ({
-  type: 'TextBlock', text: title, wrap: true, weight: 'Bolder',
-  color: 'Accent', spacing: 'Large',
-});
+/**
+ * A dropdown when the organisation has values configured, a free-text box when
+ * it has not.
+ *
+ * `location` is an OPEN_CATEGORY: the web form lets anyone create a value by
+ * typing one, so there is no seed list and a new organisation legitimately has
+ * none. Dropping the field (what `choiceField` does) left a Teams user no way
+ * to record a location at all, while an empty ChoiceSet would be a dropdown
+ * that will not open. Falling back to text keeps the field usable and matches
+ * what the web form allows.
+ */
+const choiceOrText = (labelText, id, cfg, choicePlaceholder, textPlaceholder, prefill) =>
+  (cfg.choices.length
+    ? [label(labelText), choice(id, cfg, choicePlaceholder, prefill)]
+    : [label(labelText), text(id, textPlaceholder, { value: prefill })]);
+
+
+/**
+ * A section header, mirroring the web form's FormSection: a coloured title and
+ * the same one-line subtitle, so the two forms read as the same form.
+ */
+const section = (title, subtitle) => [
+  { type: 'TextBlock', text: title, wrap: true, weight: 'Bolder', color: 'Accent', spacing: 'Large' },
+  { type: 'TextBlock', text: subtitle, wrap: true, isSubtle: true, size: 'Small', spacing: 'None' },
+];
 
 // ── the create form ──────────────────────────────────────────────────────────
 
@@ -118,84 +155,83 @@ const section = (title) => ({
  */
 async function createLeadCard(user, prefill = {}) {
   const [d, owners] = await Promise.all([
-    choicesFor(user.organizationId, ['lead_type', 'lead_status', 'lead_source', 'industry', 'location']),
+    choicesFor(
+      user.organizationId,
+      ['lead_type', 'lead_status', 'lead_source', 'industry', 'location', 'job_title'],
+      REQUIRED_CATEGORIES,
+    ),
     leadsService.getAssignableUsers(user),
   ]);
+
+  // Only when the chosen status is one leads.service refuses without a reason.
+  // The web form has no input for it at all -- it validates the rule and then
+  // offers no way to satisfy it -- so rather than copy that dead end, the field
+  // appears on the re-render once a disqualifying status has actually been
+  // picked, and stays off the first, usual form.
+  const needsDisqualification =
+    String(prefill.status ?? '').trim().toLowerCase() === 'disqualified';
 
   const body = [
     { type: 'TextBlock', text: 'Create New Lead', weight: 'Bolder', size: 'Large', wrap: true },
     { type: 'TextBlock', text: 'Fields marked * are required.', wrap: true, isSubtle: true, size: 'Small' },
 
-    label('Contact Name', true),
-    text('contactName', 'John Doe', { value: prefill.contactName }),
-
+    ...section('Lead Basics', 'Who is this lead and what kind is it?'),
+    label('Company Name'),
+    text('companyName', 'Acme Inc.', { value: prefill.companyName }),
     label('Lead Type', true),
     choice('leadType', d.lead_type, 'Select lead type...', prefill.leadType),
 
-    label('Lead Status', true),
-    choice('status', d.lead_status, 'Select status...', prefill.status),
-
-    { type: 'TextBlock', text: 'Email or Phone \u2014 at least one *', wrap: true, weight: 'Bolder', size: 'Small', spacing: 'Medium' },
+    ...section('Contact Person', "The person you'll be talking to"),
+    label('Contact Name', true),
+    text('contactName', 'John Doe', { value: prefill.contactName }),
+    ...choiceField('Contact Designation', 'contactTitle', d.job_title, 'Select designation...', prefill.contactTitle),
     label('Email'),
-    text('contactEmail', 'example@gmail.com', { value: prefill.contactEmail }),
+    text('contactEmail', 'john@example.com', { value: prefill.contactEmail }),
     label('Phone'),
     text('contactPhone', '+91 9876543210', { value: prefill.contactPhone }),
+    // The web form enforces this with a toast on submit rather than a label;
+    // saying it up front is the same rule, found before the round trip.
+    { type: 'TextBlock', text: 'Provide at least one of Email or Phone.', wrap: true, isSubtle: true, size: 'Small', spacing: 'None' },
 
-    // Shown only when the status is one that needs a reason. The web modal
-    // validates this field but never renders an input for it, so the card is
-    // currently the only place a lead can actually be disqualified.
-    label('Disqualification Reason'),
-    {
-      type: 'Input.Text', id: 'disqualificationReason', isMultiline: true,
-      placeholder: 'Why is this lead disqualified? (required if status is Disqualified)',
-    },
+    ...section('Status & Source', 'Where the lead stands and where it came from'),
+    label('Lead Status', true),
+    choice('status', d.lead_status, 'Select status...', prefill.status),
+    ...choiceField('Lead Source', 'source', d.lead_source, 'Select source...', prefill.source),
+    label('Keyword'),
+    text('keyword', 'e.g. NetSuite, SuiteCommerce', { value: prefill.keyword }),
+    ...(needsDisqualification ? [
+      label('Disqualification Reason', true),
+      text('disqualificationReason', 'Why is this lead disqualified? (at least 10 characters)', {
+        isMultiline: true, value: prefill.disqualificationReason,
+      }),
+    ] : []),
 
-    // \u2500\u2500 everything below is optional \u2500\u2500
-    {
-      type: 'ActionSet', spacing: 'Medium',
-      actions: [{ type: 'Action.ToggleVisibility', title: '\uff0b More fields (optional)', targetElements: ['optional'] }],
-    },
-    {
-      type: 'Container', id: 'optional', isVisible: false, items: [
-        section('Lead Basics'),
-        label('Company Name'), text('companyName', 'Acme Inc.', { value: prefill.companyName }),
+    ...section('Follow-up & Ownership', 'When to follow up and who owns it'),
+    label('Follow-up Date'),
+    { type: 'Input.Date', id: 'followUpDate', value: prefill.followUpDate },
+    // sales_user always owns their own leads, so they are not offered a choice
+    ...(owners.length ? [
+      label('Assign Lead To'),
+      {
+        type: 'Input.ChoiceSet', id: 'assignedToId', style: 'compact', placeholder: 'Select user...',
+        choices: owners.map((o) => ({ title: o.name || o.email, value: o.id })),
+        value: prefill.assignedToId,
+      },
+    ] : []),
+    // Read-only on the web too: the server always records the sender.
+    label('Lead Created By'),
+    { type: 'TextBlock', text: user.name || user.email || 'You', wrap: true, spacing: 'None' },
 
-        section('Contact Person'),
-        label('Contact Designation'),
-        text('contactTitle', 'e.g. VP of Engineering', { value: prefill.contactTitle }),
+    ...section('Company Information', 'Website, industry and location'),
+    label('Website'),
+    text('website', 'www.abc.com', { value: prefill.website }),
+    ...choiceField('Industry', 'industry', d.industry, 'Select or search industry...', prefill.industry),
+    ...choiceOrText('Location', 'location', d.location, 'Select or search location...', 'e.g. Pune, India', prefill.location),
 
-        section('Status & Source'),
-        ...choiceField('Lead Source', 'source', d.lead_source, 'Select source...', prefill.source),
-        label('Keyword'), text('keyword', 'e.g. NetSuite, SuiteCommerce', { value: prefill.keyword }),
-
-        section('Follow-up & Ownership'),
-        label('Follow-up Date'), { type: 'Input.Date', id: 'followUpDate' },
-        // sales_user always owns their own leads, so they are not offered a choice
-        ...(owners.length ? [
-          label('Assign Lead To'),
-          {
-            type: 'Input.ChoiceSet', id: 'assignedToId', style: 'compact', placeholder: 'Select user...',
-            choices: owners.map((o) => ({ title: o.name || o.email, value: o.id })),
-          },
-        ] : []),
-
-        section('Company Information'),
-        label('Website'), text('website', 'www.abc.com'),
-        ...choiceField('Industry', 'industry', d.industry, 'Select industry...', prefill.industry),
-        ...choiceField('Location', 'location', d.location, 'Select location...', prefill.location),
-
-        section('Description / Notes'),
-        label('Notes'),
-        text('notes', 'Add any notes or context about this lead...', { isMultiline: true }),
-
-        // Not on the web form at all \u2014 kept because the lead record carries them
-        // and a Teams user has no other way in.
-        section('Requirement'),
-        label('Requirement Description'),
-        text('requirementDescription', 'What do they need?', { isMultiline: true }),
-        label('Budget Range'), text('budgetRange', 'e.g. 5\u201310 lakh'),
-      ],
-    },
+    ...section('Description / Notes', 'Anything your team should know'),
+    text('notes', 'Add any notes or context about this lead...', {
+      isMultiline: true, maxLength: 2000, value: prefill.notes,
+    }),
   ];
 
   return attach({
