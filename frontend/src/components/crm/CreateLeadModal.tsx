@@ -15,7 +15,7 @@ import { Select } from '../ui/Select';
 import { assignableUsers } from "../../lib/utils";
 import { loadDraft, saveDraft, clearDraft, hasDraftContent, SESSION_EXPIRED_EVENT } from "../../lib/formDraft";
 import {
-  Briefcase, Building2, User, BadgeCheck, Mail, Phone, Activity, Hash, CalendarClock,
+  Briefcase, Building2, User, Mail, Phone, Activity, Hash, CalendarClock,
   Calendar, UserCheck, UserCircle, Globe, FileText, AlertCircle, AlertTriangle, Info,
 } from "lucide-react";
 
@@ -367,6 +367,11 @@ export function CreateLeadModal({ isOpen, onClose }: CreateLeadModalProps) {
     queryFn: () => dropdownsApi.listByCategory('lead_source').then((r) => r.data?.data || r.data || []),
     enabled: isOpen,
   });
+  const { data: jobTitleRaw } = useQuery({
+    queryKey: ['dropdowns', 'job_title'],
+    queryFn: () => dropdownsApi.listByCategory('job_title').then((r) => r.data?.data || r.data || []),
+    enabled: isOpen,
+  });
 
   const dynamicLeadStatusOptions = useMemo(() => {
     const vals = extractDropdownValues(leadStatusRaw);
@@ -388,6 +393,14 @@ export function CreateLeadModal({ isOpen, onClose }: CreateLeadModalProps) {
     const vals = extractDropdownValues(sourceRaw);
     return vals.length > 0 ? vals : STATIC_SOURCE_OPTIONS;
   }, [sourceRaw]);
+
+  // No static fallback: designations are entirely admin-configured, so an
+  // organisation with none configured gets the field hidden rather than a
+  // <select> it cannot pick anything from.
+  const dynamicJobTitleOptions = useMemo(
+    () => extractDropdownValues(jobTitleRaw),
+    [jobTitleRaw],
+  );
 
   // Pre-fill default lead source when options load
   useEffect(() => {
@@ -649,12 +662,17 @@ export function CreateLeadModal({ isOpen, onClose }: CreateLeadModalProps) {
               </IconField>
               <FieldError message={errors.contactName?.message} />
             </div>
-            <div>
-              <FieldLabel>Contact Designation</FieldLabel>
-              <IconField icon={BadgeCheck}>
-                <input type="text" {...register("contactTitle")} className="input pl-10" placeholder="e.g. VP of Engineering" />
-              </IconField>
-            </div>
+            {dynamicJobTitleOptions.length > 0 && (
+              <div>
+                <FieldLabel>Contact Designation</FieldLabel>
+                <Select {...register("contactTitle")} title="Contact Designation" className="input">
+                  <option value="">Select designation...</option>
+                  {dynamicJobTitleOptions.map((title) => (
+                    <option key={title} value={title}>{title}</option>
+                  ))}
+                </Select>
+              </div>
+            )}
             <div>
               <FieldLabel>Email</FieldLabel>
               <IconField icon={Mail}>
