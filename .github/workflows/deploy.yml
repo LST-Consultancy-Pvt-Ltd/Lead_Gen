@@ -8,6 +8,11 @@
 #   VPS_USER     - ssh user (e.g. root)
 #   VPS_SSH_KEY  - the PRIVATE half of a deploy keypair (full PEM, incl. header/footer)
 #   VPS_PORT     - optional, defaults to 22
+#   HOSTINGER_API_TOKEN - Hostinger API token (hPanel -> Profile -> API).
+#
+# The Hostinger firewall only allows SSH from the office IP. GitHub runners
+# have changing IPs, so each run adds a temporary port-22 rule for its own IP,
+# deploys, and always deletes that rule again afterwards.
 name: Deploy to VPS
 
 on:
@@ -26,6 +31,9 @@ concurrency:
 env:
   TEST_DIR: /docker/Lead_Gen_Test
   MAIN_BACKUP_DIR: /root/Lead_Gen
+  # Hostinger firewall group attached to the VPS (srv707772).
+  FIREWALL_ID: "334056"
+  HOSTINGER_API: https://developers.hostinger.com/api/vps/v1
 
 jobs:
   deploy:
@@ -40,6 +48,43 @@ jobs:
             main_backup) echo "dir=${MAIN_BACKUP_DIR}" >> "$GITHUB_OUTPUT" ;;
             *) echo "No deploy target for ${{ github.ref_name }}"; exit 1 ;;
           esac
+
+      - name: Allow this runner through the VPS firewall
+        id: fw
+        env:
+          TOKEN: ${{ secrets.HOSTINGER_API_TOKEN }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || 22 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TOKEN}" ]; then
+            echo "::error::HOSTINGER_API_TOKEN secret is not set"; exit 1
+          fi
+          IP="$(curl -fsS https://api.ipify.org)"
+          echo "Runner IP: ${IP}"
+
+          RESP="$(curl -fsS -X POST "${HOSTINGER_API}/firewall/${FIREWALL_ID}/rules" \
+            -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" \
+            -d "{\"protocol\":\"TCP\",\"port\":\"${VPS_PORT}\",\"source\":\"custom\",\"source_detail\":\"${IP}\"}")"
+          RULE_ID="$(echo "${RESP}" | jq -r '.id // empty')"
+          if [ -z "${RULE_ID}" ]; then
+            echo "::error::Could not create firewall rule: ${RESP}"; exit 1
+          fi
+          echo "rule_id=${RULE_ID}" >> "$GITHUB_OUTPUT"
+          echo "Created firewall rule ${RULE_ID}"
+
+          curl -fsS -X POST "${HOSTINGER_API}/firewall/${FIREWALL_ID}/sync" \
+            -H "Authorization: Bearer ${TOKEN}" > /dev/null
+
+          # Firewall sync is asynchronous: wait until SSH actually answers.
+          for i in $(seq 1 36); do
+            if nc -z -w 5 "${VPS_HOST}" "${VPS_PORT}"; then
+              echo "SSH reachable after ~$((i * 5))s"; exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::SSH still unreachable 3 minutes after opening the firewall"
+          exit 1
 
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.2.0
@@ -85,3 +130,18 @@ jobs:
             # already ran and HEAD equals the target.
             chmod +x scripts/deploy.sh
             ./scripts/deploy.sh
+
+      # Runs even when the deploy failed or was cancelled, so the temporary
+      # SSH rule never stays open.
+      - name: Remove this runner from the VPS firewall
+        if: always() && steps.fw.outputs.rule_id != ''
+        env:
+          TOKEN: ${{ secrets.HOSTINGER_API_TOKEN }}
+          RULE_ID: ${{ steps.fw.outputs.rule_id }}
+        run: |
+          set -euo pipefail
+          curl -fsS -X DELETE "${HOSTINGER_API}/firewall/${FIREWALL_ID}/rules/${RULE_ID}" \
+            -H "Authorization: Bearer ${TOKEN}" > /dev/null
+          curl -fsS -X POST "${HOSTINGER_API}/firewall/${FIREWALL_ID}/sync" \
+            -H "Authorization: Bearer ${TOKEN}" > /dev/null
+          echo "Removed firewall rule ${RULE_ID}"
