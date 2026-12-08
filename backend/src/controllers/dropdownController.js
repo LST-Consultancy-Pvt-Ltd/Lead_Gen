@@ -517,4 +517,4 @@ async function setDefaultDropdown(req, res) {
   }
 }
 
-module.exports = { listByCategory, listActive, listDiscoveryDropdowns, listAllCategories, addValue, updateValue, deleteValue, seedDefaultDropdowns, seedOrgDropdowns, setDefaultDropdown, OPEN_CATEGORIES };
+module.exports = { DEFAULT_DROPDOWN_SEEDS, listByCategory, listActive, listDiscoveryDropdowns, listAllCategories, addValue, updateValue, deleteValue, seedDefaultDropdowns, seedOrgDropdowns, setDefaultDropdown, OPEN_CATEGORIES };
