@@ -1,22 +1,45 @@
 require('dotenv').config();
 
+const { validateEnv, formatIssues, EnvValidationError } = require('./env');
+
+// Fail fast: every process that loads the config (API server, scripts, jobs) validates
+// its environment here, before a single route, Prisma client or JWT call exists.
+let validated;
+try {
+  validated = validateEnv(process.env);
+} catch (err) {
+  if (err instanceof EnvValidationError) {
+    // console, not the logger: the logger is itself configured from this module.
+    console.error(formatIssues(err.issues));
+    process.exit(1);
+  }
+  throw err;
+}
+
+for (const warning of validated.warnings) {
+  console.warn(`[config] warning: ${warning}`);
+}
+
+const env = validated.env;
+
 module.exports = {
-  env: process.env.NODE_ENV || 'development',
-  port: parseInt(process.env.PORT) || 4000,
-  frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
-  corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:3000').split(','),
-  db: { url: process.env.DATABASE_URL },
+  env: env.nodeEnv,
+  port: env.port,
+  frontendUrl: env.frontendUrl,
+  corsOrigins: env.corsOrigins,
+  db: { url: env.databaseUrl },
   redis: { url: process.env.REDIS_URL, password: process.env.REDIS_PASSWORD },
   jwt: {
-    secret: process.env.JWT_SECRET || 'dev-jwt-secret-change-me',
-    refreshSecret: process.env.JWT_REFRESH_SECRET || 'dev-refresh-secret-change-me',
-    expiresIn: process.env.JWT_EXPIRES_IN || '2d', // access token
-    refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d', // rolling: every refresh re-issues a full 7-day token
+    // No fallbacks. Both are guaranteed present and, in production, >= 32 chars.
+    secret: env.jwtSecret,
+    refreshSecret: env.jwtRefreshSecret,
+    expiresIn: env.jwtExpiresIn, // access token
+    refreshExpiresIn: env.jwtRefreshExpiresIn, // rolling: every refresh re-issues a full 7-day token
   },
   google: {
     clientId: process.env.GOOGLE_CLIENT_ID,
     clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-    callbackUrl: process.env.GOOGLE_CALLBACK_URL || 'http://localhost:4000/api/auth/google/callback',
+    callbackUrl: env.googleCallbackUrl,
   },
   openai: { apiKey: process.env.OPENAI_API_KEY, model: 'gpt-4.1-mini' },
   serpapi: { key: process.env.SERPAPI_KEY },
@@ -27,7 +50,9 @@ module.exports = {
   },
   gmail: { clientId: process.env.GMAIL_CLIENT_ID, clientSecret: process.env.GMAIL_CLIENT_SECRET },
   rateLimit: {
-    windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 900000,
+    windowMs: env.rateLimitWindowMs,
+    // Unchanged on purpose: unset stays NaN, which is how the current deployment's
+    // limiter behaves. Validation only rejects a value that is set but not a number.
     max: parseInt(process.env.RATE_LIMIT_MAX),
   },
   signalhire: {
@@ -43,7 +68,7 @@ module.exports = {
   // Microsoft Teams bot. Disabled unless TEAMS_BOT_ENABLED=true, so a deployment
   // without Azure credentials boots exactly as before.
   teams: {
-    enabled: process.env.TEAMS_BOT_ENABLED === 'true',
+    enabled: env.teamsEnabled,
     appId: process.env.MICROSOFT_APP_ID,
     appPassword: process.env.MICROSOFT_APP_PASSWORD,
     tenantId: process.env.MICROSOFT_APP_TENANT_ID,
