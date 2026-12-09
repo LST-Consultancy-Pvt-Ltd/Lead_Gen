@@ -18,6 +18,7 @@ logs/
 
 # Written by scripts/deploy.sh on the server; records the last successful deploy
 .last-deployed
+.deploy-state/
 
 # Teams app package — regenerate with teams-app/build.sh
 teams-app/*.zip
