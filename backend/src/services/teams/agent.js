@@ -16,10 +16,12 @@ const OpenAI = require('openai');
 const config = require('../../config');
 const logger = require('../../utils/logger');
 const { toolsFor, runTool, unavailableFor } = require('./tools');
+const history = require('./history.store');
+const cache = require('./cache');
+const router = require('./router');
 
 const MAX_STEPS = 4;          // tool rounds before we answer with what we have
 const HISTORY_TURNS = 6;      // user turns kept per conversation, with their tool results
-const HISTORY_TTL_MS = 30 * 60 * 1000;
 
 let client = null;
 const openai = () => {
@@ -88,13 +90,9 @@ Mid-conversation, stay in it:
 // Trimming only ever cuts at a user message. An assistant message carrying
 // tool_calls must be followed by a tool result for each call, so slicing
 // anywhere else would send the API a chain it rejects.
-const HISTORY = new Map();
-
-function loadHistory(key) {
-  const hit = key && HISTORY.get(key);
-  if (!hit || Date.now() - hit.at > HISTORY_TTL_MS) { if (key) HISTORY.delete(key); return []; }
-  return hit.messages;
-}
+//
+// Where it is kept is history.store's problem, not this file's: Redis in
+// deployment, an in-process Map locally. What is kept is decided here.
 
 /** Drop whole turns from the front until at most `keep` user messages remain. */
 function trimToTurns(messages, keep) {
@@ -103,17 +101,15 @@ function trimToTurns(messages, keep) {
   return messages.slice(starts[starts.length - keep]);
 }
 
+const loadHistory = (key) => history.load(key);
+
 function saveHistory(key, messages) {
-  if (!key) return;
   // messages[0] is the system prompt, rebuilt on every call
   const body = messages.filter((m) => m.role !== 'system');
-  HISTORY.set(key, { messages: trimToTurns(body, HISTORY_TURNS), at: Date.now() });
-  if (HISTORY.size > 300) {
-    for (const [k, v] of HISTORY) if (Date.now() - v.at > HISTORY_TTL_MS) HISTORY.delete(k);
-  }
+  return history.save(key, trimToTurns(body, HISTORY_TURNS));
 }
 
-function forget(key) { if (key) HISTORY.delete(key); }
+const forget = (key) => history.forget(key);
 
 /**
  * ask(user, text, { conversationId }) → { text, attachments? } | null
@@ -123,49 +119,73 @@ async function ask(user, text, { conversationId } = {}) {
   const ai = openai();
   if (!ai) return null;
 
+  const prior = await loadHistory(conversationId);
+
+  // A cached answer is only ever safe on a fresh thread. Mid-conversation the
+  // same words mean different things — "yes" answers whatever was last
+  // offered — so anything with history behind it is always asked afresh.
+  if (!prior.length) {
+    const hit = await cache.getAnswer(user, text);
+    if (hit) return { text: hit.text, showForm: null };
+  }
+
   const messages = [
     { role: 'system', content: systemPrompt(user) },
-    ...loadHistory(conversationId),
+    ...prior,
     { role: 'user', content: text },
   ];
 
   const tools = toolsFor(user);
   let showForm = null;
+  let usedTools = false;
 
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
-      const res = await ai.chat.completions.create({
-        model: config.openai.model,
+      const { res } = await router.complete(ai, {
         messages,
         tools,
         tool_choice: 'auto',
         temperature: 0.2,
         max_tokens: 600,
-      });
+      }, { text, step });
 
       const msg = res.choices[0].message;
       messages.push(msg);
 
       if (!msg.tool_calls?.length) {
-        saveHistory(conversationId, messages);
-        return { text: msg.content || "I'm not sure how to answer that.", showForm };
+        await saveHistory(conversationId, messages);
+        const answer = { text: msg.content || "I'm not sure how to answer that.", showForm };
+        // Only small talk is cacheable. A turn that touched a tool touched
+        // data, and data is exactly what must not be served from yesterday.
+        if (!usedTools && !prior.length && !showForm) await cache.setAnswer(user, text, answer);
+        return answer;
       }
 
+      usedTools = true;
+
       for (const call of msg.tool_calls) {
+        const name = call.function.name;
         let args = {};
         try { args = JSON.parse(call.function.arguments || '{}'); } catch { /* bad JSON → empty args */ }
 
-        let result;
-        try {
-          result = await runTool(user, call.function.name, args);
-        } catch (err) {
-          logger.error('Teams tool failed', { tool: call.function.name, err: err.message });
-          result = { error: 'That lookup failed. Tell the user briefly and suggest trying again.' };
+        let result = await cache.getTool(user, name, args);
+        if (!result) {
+          try {
+            result = await runTool(user, name, args);
+            await cache.setTool(user, name, args, result);
+          } catch (err) {
+            logger.error('Teams tool failed', { tool: name, err: err.message });
+            result = { error: 'That lookup failed. Tell the user briefly and suggest trying again.' };
+          }
         }
 
-        if (call.function.name === 'open_create_lead_form' && !result.error) showForm = args;
+        // A write makes this user's cached reads wrong. Clear them now, rather
+        // than let the next question be answered from before the change.
+        if (cache.shouldInvalidate(name) && !result.error) await cache.invalidate(user);
 
-        logger.info('Teams tool call', { userId: user.id, tool: call.function.name, args });
+        if (name === 'open_create_lead_form' && !result.error) showForm = args;
+
+        logger.info('Teams tool call', { userId: user.id, tool: name, args });
         messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 6000) });
       }
     }

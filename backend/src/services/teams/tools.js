@@ -13,6 +13,7 @@
  * and datePeriod.js turns that into dates.
  */
 
+const config = require('../../config');
 const prisma = require('../../utils/prisma');
 const { can } = require('../../middleware/rbac');
 const leadsService = require('../leads.service');
@@ -543,6 +544,34 @@ const TOOLS = {
     },
     async run(user, args) {
       return { opened: true, prefilled: args, note: 'The form is now on screen. Tell the user briefly to fill it in; do not repeat the fields.' };
+    },
+  },
+
+  // Layer 03 — retrieval. Offered only when RAG_ENABLED=true: with it off the
+  // model is never told this exists, and runTool refuses it if asked anyway.
+  // Deliberately absent from CANNOT below, so a deployment without retrieval
+  // does not announce a capability it was never meant to have.
+  search_notes: {
+    permission: () => config.rag.enabled,
+    schema: {
+      name: 'search_notes',
+      description: "Search what is WRITTEN on leads: call notes, the requirement in the customer's own words, AI summaries, activity outcomes. Use it for questions about wording or themes — \"who mentioned budget problems\", \"which leads asked about integration\" — and never for counts, dates or lists, which the other tools answer exactly. Results are ranked by similarity rather than filtered, so they are examples, not a complete set. Say so when you use them.",
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'What to look for, in the words the user used.' },
+          limit: { type: 'integer', description: 'How many to return. Default 6.', minimum: 1, maximum: 20 },
+        },
+        required: ['query'],
+      },
+    },
+    run: async (user, args) => {
+      const query = String(args.query || '').trim();
+      if (!query) return { error: 'Tell me what to look for.' };
+      // Required here and not only in the schema: lazily, so a disabled
+      // deployment never loads the embeddings client at all.
+      const rag = require('./rag');
+      return rag.search(user, query, { topK: args.limit });
     },
   },
 };
