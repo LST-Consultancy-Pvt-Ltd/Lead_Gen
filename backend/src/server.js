@@ -99,7 +99,16 @@ app.use('/api/webhooks', webhookRoutes); // PUBLIC — provider callbacks (Signa
 if (config.teams.enabled) {
   // eslint-disable-next-line global-require
   app.use('/api/teams', require('./routes/teams.routes'));
-  logger.info('Teams bot endpoint mounted at /api/teams/messages');
+  logger.info('Teams bot endpoint mounted at /api/teams/messages', {
+    // Which store holds conversation context. "memory" means it is lost on
+    // restart and not shared between replicas — expected locally, a problem
+    // anywhere REDIS_URL should have been set.
+    conversationHistory: require('./services/teams/history.store').describe(),
+    // The opt-in layers, so a deployment states plainly what it has turned on.
+    router: require('./services/teams/router').describe(),
+    cache: require('./services/teams/cache').describe(),
+    retrieval: require('./services/teams/rag').describe(),
+  });
 }
 
 // ── Error Handling ────────────────────────────────────────────────────────

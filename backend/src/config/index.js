@@ -22,6 +22,16 @@ for (const warning of validated.warnings) {
 
 const env = validated.env;
 
+/** An optional numeric setting: used only when it is set and sensible. */
+const posInt = (raw, fallback) => {
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+const posFloat = (raw, fallback) => {
+  const n = parseFloat(raw);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
 module.exports = {
   env: env.nodeEnv,
   port: env.port,
@@ -41,7 +51,46 @@ module.exports = {
     clientSecret: process.env.GOOGLE_CLIENT_SECRET,
     callbackUrl: env.googleCallbackUrl,
   },
-  openai: { apiKey: process.env.OPENAI_API_KEY, model: 'gpt-4.1-mini' },
+  openai: {
+    apiKey: process.env.OPENAI_API_KEY,
+    // The model every call uses while the router is off — unchanged.
+    model: 'gpt-4.1-mini',
+    // The two tiers the router picks between when it is on.
+    models: {
+      fast: process.env.OPENAI_MODEL_FAST || 'gpt-4.1-mini',
+      deep: process.env.OPENAI_MODEL_DEEP || 'gpt-4.1',
+    },
+    embedModel: process.env.OPENAI_EMBED_MODEL || 'text-embedding-3-small',
+  },
+
+  // ── Assistant layers that are opt-in ──────────────────────────────────────
+  // Each defaults to off. Unset, the Teams bot behaves exactly as it did
+  // before any of them existed: one model, no cache, no retrieval.
+
+  // Model routing: cheap model for lookups, stronger one for analysis.
+  router: { enabled: process.env.AI_ROUTER_ENABLED === 'true' },
+
+  // Response and tool-result caching. Needs REDIS_URL. Keyed per user, never
+  // shared, and never applied to a tool that writes.
+  aiCache: {
+    enabled: process.env.AI_CACHE_ENABLED === 'true',
+    answerTtl: posInt(process.env.AI_CACHE_ANSWER_TTL_S, 300),
+    toolTtl: posInt(process.env.AI_CACHE_TOOL_TTL_S, 60),
+  },
+
+  // Retrieval over lead notes and activity history. Needs REDIS_URL and an
+  // OpenAI key. Read-only: indexing never writes to a lead.
+  rag: {
+    enabled: process.env.RAG_ENABLED === 'true',
+    topK: posInt(process.env.RAG_TOP_K, 6),
+    minScore: posFloat(process.env.RAG_MIN_SCORE, 0.25),
+    indexTtl: posInt(process.env.RAG_INDEX_TTL_S, 24 * 60 * 60),
+    maxDocs: posInt(process.env.RAG_MAX_DOCS, 2000),
+  },
+
+  // MCP server. Exposes the same tools, under the same role rules, to clients
+  // other than the Teams bot. Started as its own process; never mounted here.
+  mcp: { enabled: process.env.MCP_ENABLED === 'true' },
   serpapi: { key: process.env.SERPAPI_KEY },
   sendgrid: {
     apiKey: process.env.SENDGRID_API_KEY,

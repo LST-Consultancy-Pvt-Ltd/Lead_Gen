@@ -55,7 +55,7 @@ function helpText(user) {
  */
 async function dispatch(user, text, ctx = {}) {
   if (/^(reset|clear|start over|नवीन सुरुवात)$/i.test(text.trim())) {
-    agent.forget(ctx.conversationId);
+    await agent.forget(ctx.conversationId);
     return 'Fresh start — what would you like to know?';
   }
 
