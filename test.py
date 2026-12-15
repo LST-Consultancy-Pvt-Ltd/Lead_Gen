@@ -1,10 +1,18 @@
 import requests
 import json
 from dotenv import load_dotenv
-load_dotenv()
 import os
- 
-API_KEY = os.getenv("APOLLO_API_KEY", "q1P5BVUCIdck5Zi0YTofVw")
+from pathlib import Path
+
+# Load the backend env file (this script lives at the repo root, where there is no .env).
+load_dotenv()
+load_dotenv(Path(__file__).resolve().parent / "backend" / ".env")
+
+API_KEY = os.getenv("APOLLO_API_KEY")
+if not API_KEY:
+    raise SystemExit(
+        "APOLLO_API_KEY is not set. Put it in backend/.env or export it before running this script."
+    )
 BASE_URL = "https://api.apollo.io/api/v1/"
  
 headers = {

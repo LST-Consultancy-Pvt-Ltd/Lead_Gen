@@ -22,3 +22,6 @@ logs/
 
 # Teams app package — regenerate with teams-app/build.sh
 teams-app/*.zip
+
+# Build/source archives - never commit (they can embed .env files)
+*.zip
