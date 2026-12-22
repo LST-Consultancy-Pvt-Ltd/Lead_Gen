@@ -7,6 +7,7 @@ const rateLimit = require('express-rate-limit');
 
 const config = require('./config');
 const logger = require('./utils/logger');
+const { redactUrl } = require('./utils/redact');
 const prisma = require('./utils/prisma');
 const { errorHandler, notFound } = require('./middleware/errorHandler');
 const { startScheduler } = require('./jobs/scanScheduler');
@@ -60,6 +61,14 @@ app.use('/api/', limiter);
 // ── Parsing ───────────────────────────────────────────────────────────────
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
+// The request line is logged with its query string, and the SSE endpoint takes
+// the access token there because EventSource cannot send a header. Redacting
+// morgan's own `url` and `referrer` tokens keeps the path and the harmless
+// parameters readable while the credential never reaches the log. The logger
+// scrubs again on the way out; this is the layer that keeps the line useful.
+morgan.token('url', (req) => redactUrl(req.originalUrl || req.url));
+morgan.token('referrer', (req) => redactUrl(req.headers.referer || req.headers.referrer || '-'));
+
 app.use(morgan(config.env === 'production' ? 'combined' : 'dev', {
   stream: { write: msg => logger.info(msg.trim()) },
 }));

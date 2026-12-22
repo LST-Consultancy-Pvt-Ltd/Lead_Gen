@@ -2,7 +2,6 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const nodemailer = require('nodemailer');
-const { OAuth2Client } = require('google-auth-library');
 const prisma = require('../utils/prisma');
 const config = require('../config');
 const { success, error } = require('../utils/response');
@@ -10,7 +9,6 @@ const logger = require('../utils/logger');
 const { seedDefaultDropdowns } = require('./dropdownController');
 const sessions = require('../services/sessionService');
 
-const googleClient = new OAuth2Client(config.google.clientId);
 
 
 function generateOtp() {
@@ -215,52 +213,6 @@ async function login(req, res) {
   } catch (err) {
     logger.error('Login error', { err: err.message });
     return error(res, 'Login failed', 500);
-  }
-}
-
-async function googleAuth(req, res) {
-  try {
-    const { credential } = req.body;
-    const ticket = await googleClient.verifyIdToken({ idToken: credential, audience: config.google.clientId });
-    const payload = ticket.getPayload();
-
-    let user = await prisma.user.findFirst({
-      where: { OR: [{ googleId: payload.sub }, { email: payload.email }] },
-      include: { organization: true },
-    });
-
-    if (!user) {
-      const slug = payload.email.split('@')[0] + '-org-' + Date.now();
-      const org = await prisma.organization.create({ data: { name: payload.name + "'s Org", slug, settings: {} } });
-      user = await prisma.user.create({
-        data: {
-          name: payload.name,
-          email: payload.email,
-          googleId: payload.sub,
-          avatarUrl: payload.picture,
-          organizationId: org.id,
-          role: 'org_admin',
-        },
-        include: { organization: true },
-      });
-      // Seed default dropdown values for the new org (non-blocking)
-      seedDefaultDropdowns(org.id).catch(e =>
-        logger.error('Failed to seed default dropdowns for Google org', { orgId: org.id, err: e.message })
-      );
-    }
-
-    if (!user.isActive) return error(res, 'Account disabled', 403);
-
-    const { accessToken, refreshToken } = await sessions.createSession(user.id, req);
-    await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), googleId: payload.sub } });
-
-    return success(res, {
-      accessToken, refreshToken,
-      user: { id: user.id, name: user.name, email: user.email, role: user.role, organization: user.organization },
-    });
-  } catch (err) {
-    logger.error('Google auth error', { err: err.message });
-    return error(res, 'Google authentication failed', 500);
   }
 }
 
@@ -520,4 +472,4 @@ async function resetPassword(req, res) {
   }
 }
 
-module.exports = { register, verifyOtp, resendOtp, login, googleAuth, refresh, logout, me, forgotPassword, verifyResetOtp, resetPassword };
+module.exports = { register, verifyOtp, resendOtp, login, refresh, logout, me, forgotPassword, verifyResetOtp, resetPassword };

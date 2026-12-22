@@ -43,7 +43,6 @@
 // export const authApi = {
 //   register: (data: any) => api.post('/auth/register', data),
 //   login: (data: any) => api.post('/auth/login', data),
-//   googleAuth: (credential: string) => api.post('/auth/google', { credential }),
 //   refresh: (refreshToken: string) => api.post('/auth/refresh', { refreshToken }),
 //   logout: () => api.post('/auth/logout'),
 //   me: () => api.get('/auth/me'),
@@ -217,7 +216,6 @@ api.interceptors.response.use(
 export const authApi = {
   register: (data: any) => api.post('/auth/register', data),
   login: (data: any) => api.post('/auth/login', data),
-  googleAuth: (credential: string) => api.post('/auth/google', { credential }),
   refresh: (refreshToken: string) => api.post('/auth/refresh', { refreshToken }),
   logout: () => api.post('/auth/logout'),
   me: () => api.get('/auth/me'),

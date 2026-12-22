@@ -32,7 +32,11 @@ router.post('/login',
   [body('email').isEmail(), body('password').notEmpty()],
   validate, ctrl.login
 );
-router.post('/google', [body('credential').notEmpty()], validate, ctrl.googleAuth);
+// Google sign-in was removed. It was never configured (GOOGLE_CLIENT_ID unset,
+// so every call failed), nothing in the UI called it, and it linked a Google
+// account to an existing user by email alone — without checking the token's
+// email_verified claim, which is what makes that email trustworthy. Anyone
+// bringing it back must verify email_verified before matching on email.
 router.post('/refresh', [body('refreshToken').notEmpty()], validate, ctrl.refresh);
 router.post('/logout', authenticate, ctrl.logout);
 router.get('/me', authenticate, ctrl.me);
