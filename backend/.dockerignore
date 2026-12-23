@@ -8,3 +8,8 @@ backend.zip
 Dockerfile
 .dockerignore
 .git
+
+# Ad-hoc test scripts at the backend root must never reach a production image.
+# Anchored with a leading slash so it can only ever match the top level —
+# tests/ keeps its own files.
+/test_*.js

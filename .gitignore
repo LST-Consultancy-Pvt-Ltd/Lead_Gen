@@ -25,3 +25,9 @@ teams-app/*.zip
 
 # Build/source archives - never commit (they can embed .env files)
 *.zip
+
+# Editor/IDE backup copies — keep them locally, never in the repo
+*.bak
+
+# TypeScript incremental build cache — machine-specific, changes on every build
+*.tsbuildinfo
