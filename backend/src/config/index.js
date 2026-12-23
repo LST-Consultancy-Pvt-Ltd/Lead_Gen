@@ -97,9 +97,12 @@ module.exports = {
     fromName: process.env.SENDGRID_FROM_NAME || 'LeadForge AI',
   },
   gmail: { clientId: process.env.GMAIL_CLIENT_ID, clientSecret: process.env.GMAIL_CLIENT_SECRET },
+  // express-rate-limit accepts a NaN `max` without complaint and then never
+  // limits anything, so an unset or blank RATE_LIMIT_MAX used to turn the
+  // limiter off silently. posInt keeps it on with a sane ceiling instead.
   rateLimit: {
-    windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 900000,
-    max: parseInt(process.env.RATE_LIMIT_MAX),
+    windowMs: posInt(process.env.RATE_LIMIT_WINDOW_MS, 15 * 60 * 1000),
+    max: posInt(process.env.RATE_LIMIT_MAX, 500),
   },
   signalhire: {
     apiKey: process.env.SIGNALHIRE_API_KEY,

@@ -229,7 +229,7 @@ function validateEnv(raw = process.env) {
       warnings.push('CORS_ORIGINS contains a localhost origin while NODE_ENV=production.');
     }
     if (rateMax === null) {
-      warnings.push('RATE_LIMIT_MAX is not set; the API rate limiter is effectively unbounded.');
+      warnings.push('RATE_LIMIT_MAX is not set; falling back to 500 requests per window. Set it explicitly to suit your traffic.');
     }
     if (!present(raw.GOOGLE_CLIENT_ID) || !present(raw.GOOGLE_CLIENT_SECRET)) {
       warnings.push('GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are not both set; Google sign-in will fail.');
