@@ -53,7 +53,15 @@ function AcceptInviteForm() {
       toast.success('Welcome to LeadForge AI!');
       router.replace('/dashboard');
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to accept invitation. The link may be expired or invalid.');
+      // The server explains the refusal — an expired link, an address that
+      // belongs to another organisation, an account that already exists — and
+      // each needs a different thing from the reader. Only fall back to the
+      // generic wording when it sent nothing, so a reader is never told the
+      // link is invalid when it is their account that is in the way.
+      setError(
+        err.response?.data?.message ||
+          'Could not accept this invitation. The link may have expired, or it may already have been used.',
+      );
     } finally {
       setLoading(false);
     }

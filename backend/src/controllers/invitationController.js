@@ -70,26 +70,47 @@ async function acceptInvitation(req, res) {
     }
 
     const { email, role, organizationId, managerId, invitedById } = invitation;
+
+    // An invitation only ever creates an account; it never updates one that
+    // already exists.
+    //
+    // The link is the sole credential here, and it travels by email. It proves
+    // that someone received that mail, not that they own the account sitting
+    // behind the address, so honouring it against an existing user would let
+    // the accept form set that person's password, role and manager — a
+    // takeover of an account the holder may never have had access to.
+    //
+    // Nothing legitimate reaches this branch. sendInvitation already refuses
+    // an address that belongs to the organisation, deactivated members
+    // included, and a member who was switched off is brought back from the
+    // Team page (POST /api/team/:id/activate) rather than by being re-invited.
+    // What lands here is an account that came into being between the
+    // invitation being sent and accepted — most plausibly through
+    // POST /api/team, which creates users without going through invitations
+    // at all.
+    const existing = await prisma.user.findUnique({ where: { email } });
+
+    if (existing) {
+      if (existing.organizationId !== organizationId) {
+        return error(res, 'This email is already registered with another organization', 409);
+      }
+      return error(
+        res,
+        'An account with this email already exists in this organization. ' +
+          'Sign in instead, use "Forgot password" if you cannot, or ask an ' +
+          'administrator to reactivate the account from the Team page.',
+        409,
+      );
+    }
+
+    // Hashing is deliberately below the checks above: it is the expensive part
+    // of this handler, and a request that is going to be refused should not
+    // pay for it.
     const passwordHash = await bcrypt.hash(password, 12);
 
-    let user = await prisma.user.findUnique({ where: { email } });
-
-    if (user && user.organizationId !== organizationId) {
-      return error(res, 'This email is already registered with another organization', 409);
-    }
-
-    if (user) {
-      // Reactivate existing user account
-      user = await prisma.user.update({
-        where: { id: user.id },
-        data: { organizationId, role, managerId, invitedById, isActive: true, passwordHash },
-      });
-    } else {
-      // Create new user
-      user = await prisma.user.create({
-        data: { name, email, passwordHash, role, organizationId, managerId, invitedById, isActive: true },
-      });
-    }
+    const user = await prisma.user.create({
+      data: { name, email, passwordHash, role, organizationId, managerId, invitedById, isActive: true },
+    });
 
     // Mark invitation as accepted
     await prisma.invitation.update({
