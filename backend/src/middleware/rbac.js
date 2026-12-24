@@ -9,6 +9,26 @@ const ADMIN_ROLES = ['org_admin', 'super_admin'];
 const MANAGER_AND_ABOVE = ['manager', 'org_admin', 'super_admin'];
 
 /**
+ * Which roles each role may hand out through an invitation.
+ *
+ * Spelled out per role on purpose. This used to read "a manager may only
+ * invite a sales_user, anyone else may invite anything", and that open half
+ * let an org_admin send themselves an invitation as super_admin and accept it
+ * — a promotion to the top of the system that nobody approved and that leaves
+ * no trace of having been granted.
+ *
+ * super_admin appears in no row. It is the one role an invitation never
+ * grants: the link proves only that someone read an email, which is too thin
+ * for the highest privilege there is. A super_admin is made deliberately,
+ * outside this flow.
+ */
+const INVITABLE_BY = {
+  super_admin: ['org_admin', 'manager', 'sales_user'],
+  org_admin:   ['org_admin', 'manager', 'sales_user'],
+  manager:     ['sales_user'],
+};
+
+/**
  * Check if user has any of the required roles
  */
 const requireRole = (...roles) => {
@@ -207,7 +227,7 @@ const can = {
 
   inviteRole: (user, role) => {
     if (!can.inviteUser(user)) return false;
-    return user.role === 'manager' ? role === 'sales_user' : true;
+    return (INVITABLE_BY[user.role] || []).includes(role);
   },
 
   manageCampaigns: (user) => MANAGER_AND_ABOVE.includes(user.role),

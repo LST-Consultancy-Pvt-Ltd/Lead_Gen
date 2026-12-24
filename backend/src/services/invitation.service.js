@@ -15,7 +15,11 @@ const logger = require('../utils/logger');
 const { can } = require('../middleware/rbac');
 const { getOwnedUserIds } = require('../controllers/teamController');
 
-const INVITABLE_ROLES = ['manager', 'sales_user', 'org_admin', 'super_admin'];
+// super_admin is absent deliberately: an invitation never grants the highest
+// privilege in the system, because the link is only proof that someone read an
+// email. can.inviteRole enforces the same rule per caller; this list is the
+// outer bound. See INVITABLE_BY in middleware/rbac.js.
+const INVITABLE_ROLES = ['manager', 'sales_user', 'org_admin'];
 const INVITE_TTL_MS = 48 * 60 * 60 * 1000;
 
 const fail = (message, status = 400) => ({ success: false, message, status });
