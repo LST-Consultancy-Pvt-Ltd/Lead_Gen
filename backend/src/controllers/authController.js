@@ -1,7 +1,7 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const nodemailer = require('nodemailer');
+const { buildSmtpTransport } = require('../utils/smtpTransport');
 const prisma = require('../utils/prisma');
 const config = require('../config');
 const { success, error } = require('../utils/response');
@@ -17,17 +17,7 @@ function generateOtp() {
 
 async function sendOtpEmail(email, name, otp) {
   try {
-    const transporter = nodemailer.createTransport({
-      host: process.env.EMAIL_SERVER_HOST,
-      port: Number(process.env.EMAIL_SERVER_PORT),
-      secure: process.env.EMAIL_SERVER_SECURE === 'true',
-      auth: { user: process.env.EMAIL_SERVER_USER, pass: process.env.EMAIL_SERVER_PASSWORD },
-      family: 4,
-      tls: { rejectUnauthorized: false, servername: process.env.EMAIL_SERVER_HOST },
-      connectionTimeout: 30000,
-      greetingTimeout: 30000,
-      socketTimeout: 60000,
-    });
+    const transporter = buildSmtpTransport();
 
     const html = `
 <body style="margin:0;padding:0;background:#f0f2f5;font-family:Helvetica,Arial,sans-serif;">
@@ -342,14 +332,7 @@ async function forgotPassword(req, res) {
     });
 
     // Send OTP email
-    const transporter = nodemailer.createTransport({
-      host: process.env.EMAIL_SERVER_HOST,
-      port: Number(process.env.EMAIL_SERVER_PORT),
-      secure: process.env.EMAIL_SERVER_SECURE === 'true',
-      auth: { user: process.env.EMAIL_SERVER_USER, pass: process.env.EMAIL_SERVER_PASSWORD },
-      family: 4,
-      tls: { rejectUnauthorized: false, servername: process.env.EMAIL_SERVER_HOST },
-    });
+    const transporter = buildSmtpTransport();
 
     const html = `
 <body style="margin:0;padding:0;background:#f0f2f5;font-family:Helvetica,Arial,sans-serif;">

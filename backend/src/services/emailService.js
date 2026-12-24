@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { buildSmtpTransport } = require('../utils/smtpTransport');
 const config = require('../config');
 const logger = require('../utils/logger');
 const prisma = require('../utils/prisma');
@@ -99,23 +100,7 @@ function roleLabel(role) {
 // ─── Base SMTP sendEmail (nodemailer pattern) ────────────────────────────────
 async function sendSmtpEmail({ name, email, subject, txt, html }) {
   try {
-    const transporter = nodemailer.createTransport({
-        host: process.env.EMAIL_SERVER_HOST,
-        port: Number(process.env.EMAIL_SERVER_PORT),
-        secure: process.env.EMAIL_SERVER_SECURE === 'true',
-        auth: {
-            user: process.env.EMAIL_SERVER_USER,
-            pass: process.env.EMAIL_SERVER_PASSWORD,
-        },
-        family: 4,  // ← force IPv4, fixes timeout on Render
-        tls: {
-            rejectUnauthorized: false,
-            servername: process.env.EMAIL_SERVER_HOST,
-        },
-        connectionTimeout: 30000,  // ← also increase from 10s to 30s
-        greetingTimeout: 30000,
-        socketTimeout: 60000,
-    });
+    const transporter = buildSmtpTransport();
 
     console.log('[emailService] Verifying SMTP connection...');
     await transporter.verify();
