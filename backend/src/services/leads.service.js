@@ -11,6 +11,33 @@ const { toList, ownerWhere, followUpWhere } = require('../utils/leadFilters');
 const { normalizeStatus, statusWhere } = require('../utils/leadStatus');
 const { describeLeadChanges } = require('../utils/leadChangeSummary');
 
+/**
+ * Every column a caller is allowed to write on a Lead.
+ *
+ * createLead already filtered against a list like this; updateLead spread the
+ * request body straight into Prisma and deleted three keys by hand. That let
+ * any other key through: an unknown one made Prisma throw, so a typo in a
+ * client came back as a 500, and a real column nobody meant to expose could
+ * be set by anyone who could edit a lead at all.
+ *
+ * One list, used by both, so the two cannot drift apart again. id,
+ * organizationId and createdById are deliberately absent — they say which
+ * tenant a lead belongs to, and an update must never move it.
+ */
+const LEAD_WRITABLE_FIELDS = new Set([
+  'companyName','website','linkedinUrl','industry','companySize','location','description',
+  'contactName','contactTitle','contactEmail','contactPhone','contactLinkedin','companyPhone',
+  'techStack','intentSignals','funding','jobPostings','leadScore','intentScore','intentLevel',
+  'status','opportunity','aiSummary','aiPitch','notes','source','sourceUrl','pipeline',
+  'followUpDate','leadCost','utmSource','utmMedium','utmCampaign','utmContent','subSource',
+  'accountId','importBatchId','lastContactedAt','firstName','lastName','requirementType',
+  'requirementDescription','budgetRange','timeline','temperature','disqualificationReason',
+  'lastContactedDate','matchScore','leadType','assignedToId','keyword',
+]);
+
+// create may additionally set the two ownership columns an update may not.
+const LEAD_CREATABLE_FIELDS = new Set([...LEAD_WRITABLE_FIELDS, 'organizationId', 'createdById']);
+
 // Display names for a set of user ids (used in the assignment note)
 const userNames = async (ids) => {
   const unique = [...new Set(ids.filter(Boolean))];
@@ -430,19 +457,8 @@ class LeadsService {
     };
 
     // Remove undefined values and non-schema fields to avoid Prisma errors
-    const PRISMA_LEAD_FIELDS = new Set([
-      'companyName','website','linkedinUrl','industry','companySize','location','description',
-      'contactName','contactTitle','contactEmail','contactPhone','contactLinkedin','companyPhone',
-      'techStack','intentSignals','funding','jobPostings','leadScore','intentScore','intentLevel',
-      'status','opportunity','aiSummary','aiPitch','notes','source','sourceUrl','pipeline',
-      'followUpDate','leadCost','utmSource','utmMedium','utmCampaign','utmContent','subSource',
-      'accountId','importBatchId','lastContactedAt','firstName','lastName','requirementType',
-      'requirementDescription','budgetRange','timeline','temperature','disqualificationReason',
-      'lastContactedDate','matchScore','leadType','assignedToId','organizationId','createdById',
-      'keyword',
-    ]);
     Object.keys(createData).forEach((k) => {
-      if (createData[k] === undefined || !PRISMA_LEAD_FIELDS.has(k)) delete createData[k];
+      if (createData[k] === undefined || !LEAD_CREATABLE_FIELDS.has(k)) delete createData[k];
     });
 
     // Create lead with proper ownership
@@ -690,10 +706,12 @@ class LeadsService {
       return { success: false, message: 'Requirement description must be 2000 characters or less', statusCode: 400 };
     }
 
-    // Prevent changing organizationId
-    delete updateData.organizationId;
-    delete updateData.createdById;
-    delete updateData.id;
+    // Keep only columns a caller may write. This replaces deleting id,
+    // organizationId and createdById by name: those three are simply not in
+    // LEAD_WRITABLE_FIELDS, and so is everything else nobody listed.
+    Object.keys(updateData).forEach((k) => {
+      if (!LEAD_WRITABLE_FIELDS.has(k)) delete updateData[k];
+    });
 
     // ── Normalise date fields ─────────────────────────────────────────────────
     const toDate = (val) => (val ? new Date(val) : null);

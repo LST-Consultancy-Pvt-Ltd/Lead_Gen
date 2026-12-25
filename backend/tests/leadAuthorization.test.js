@@ -184,8 +184,8 @@ test.beforeEach(() => {
   ];
   const L = (id, extra) => ({ organizationId: ORG_A, contactEmail: `${id}@lead.com`, createdById: 'admin', assignedToId: null, ...extra, id });
   leads = [
-    L('xyz', { companyName: 'XYZ Corp', status: 'negotiation', stage: 'proposal', notes: 'Called twice, wants discount',
-      description: 'custom desc', customFields: { tier: 'gold' }, assignedToId: 'aditi', accountId: 'acc-xyz' }),
+    L('xyz', { companyName: 'XYZ Corp', status: 'negotiation', pipeline: 'proposal', notes: 'Called twice, wants discount',
+      description: 'custom desc', requirementType: { tier: 'gold' }, assignedToId: 'aditi', accountId: 'acc-xyz' }),
     L('mgr1-created', { companyName: 'XYZ Created By Mgr1', assignedToId: 'aditi', createdById: 'mgr1' }),
     L('mgr1-assigned', { companyName: 'XYZ Assigned To Mgr1', assignedToId: 'mgr1', accountId: 'acc-mgr1' }),
     L('mgr2-assigned', { companyName: 'XYZ Assigned To Mgr2', assignedToId: 'mgr2', accountId: 'acc-mgr2' }),
@@ -422,7 +422,7 @@ test('17. sales rep cannot reassign leads', async () => {
 test('18-33. Lead XYZ Aditi → Sheetal: same record, data preserved, access swaps, Sheetal continues on the same lead', async () => {
   // 18 + 19: Aditi sees XYZ and makes several changes
   assert.equal(await canGet('aditi', 'xyz'), true);
-  await leadsService.updateLead('xyz', { status: 'negotiation', stage: 'proposal', notes: 'Aditi note 1', customFields: { tier: 'platinum', size: 'L' }, description: 'edited by aditi' }, U('aditi'));
+  await leadsService.updateLead('xyz', { status: 'negotiation', pipeline: 'proposal', notes: 'Aditi note 1', requirementType: { tier: 'platinum', size: 'L' }, description: 'edited by aditi' }, U('aditi'));
   await leadsService.updateLead('xyz', { notes: 'Aditi note 1${NOTE_SEP}Aditi note 2' }, U('aditi'));
   const beforeReassign = clone(lead('xyz'));
   const leadCount = leads.length;
@@ -453,8 +453,8 @@ test('18-33. Lead XYZ Aditi → Sheetal: same record, data preserved, access swa
   // 24-28: Sheetal sees exactly what Aditi left behind
   const seen = (await leadsService.getLeadById('xyz', U('sheetal'))).lead;
   assert.equal(seen.status, beforeReassign.status);            // 26
-  assert.equal(seen.stage, 'proposal');                        // 27
-  assert.deepEqual(seen.customFields, { tier: 'platinum', size: 'L' }); // 28
+  assert.equal(seen.pipeline, 'proposal');                     // 27
+  assert.deepEqual(seen.requirementType, { tier: 'platinum', size: 'L' }); // 28
   assert.equal(seen.notes, beforeReassign.notes);              // 25 (notes untouched — no assignment text in them)
   assert.equal(seen.description, 'edited by aditi');           // 24
 
@@ -478,7 +478,7 @@ test('18-33. Lead XYZ Aditi → Sheetal: same record, data preserved, access swa
   assert.equal(lead('xyz').status, 'won');
   assert.ok(lead('xyz').notes.includes('Aditi note 2') && lead('xyz').notes.includes('Closed it'));
   assert.ok(!lead('xyz').notes.includes('assigned this lead'));
-  assert.equal(lead('xyz').stage, 'proposal');
+  assert.equal(lead('xyz').pipeline, 'proposal');
   assert.equal(lead('xyz').assignedToId, 'sheetal');
   // Aditi still cannot touch it
   assert.equal((await leadsService.updateLead('xyz', { status: 'lost' }, U('aditi'))).success, false);
@@ -601,13 +601,13 @@ test('timeline visibility: previous assignee loses lead + timeline; new assignee
   assert.equal((await activityService.getActivityById(newEntry.id, U('sheetal'))).success, true);
   // Admin still sees everything; the assigner manager only if the lead is still in their scope
   assert.ok((await feedIds('admin', {}, true)).includes(newEntry.id));
-  // The Lead itself is unchanged (id, notes, status, stage, custom fields)
+  // The Lead itself is unchanged (id, notes, status, pipeline, requirement type)
   const seen = (await leadsService.getLeadById('xyz', U('sheetal'))).lead;
   assert.equal(seen.id, 'xyz');
   assert.equal(seen.notes, XYZ_ORIGINAL.notes);
   assert.equal(seen.status, XYZ_ORIGINAL.status);
-  assert.equal(seen.stage, XYZ_ORIGINAL.stage);
-  assert.deepEqual(seen.customFields, XYZ_ORIGINAL.customFields);
+  assert.equal(seen.pipeline, XYZ_ORIGINAL.pipeline);
+  assert.deepEqual(seen.requirementType, XYZ_ORIGINAL.requirementType);
 });
 
 // ═════════════════════════════════════════════════════════════════════════════

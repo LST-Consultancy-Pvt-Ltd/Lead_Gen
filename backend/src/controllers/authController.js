@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const { buildSmtpTransport } = require('../utils/smtpTransport');
+const { escapeHtml } = require('../utils/escapeHtml');
 const prisma = require('../utils/prisma');
 const config = require('../config');
 const { success, error } = require('../utils/response');
@@ -10,6 +11,20 @@ const { seedDefaultDropdowns } = require('./dropdownController');
 const sessions = require('../services/sessionService');
 
 
+
+/**
+ * Constant-time string comparison.
+ *
+ * crypto.timingSafeEqual throws unless both buffers are the same length, and
+ * the lengths here come from user input, so they are hashed to a fixed width
+ * first. That also means the comparison never reveals the token's length.
+ */
+function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ha = crypto.createHash('sha256').update(a).digest();
+  const hb = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
 
 function generateOtp() {
   return Math.floor(1000 + Math.random() * 9000).toString(); // 4-digit
@@ -27,7 +42,7 @@ async function sendOtpEmail(email, name, otp) {
         <h1 style="margin:0;color:#fff;font-size:24px;font-weight:700;">LeadForge <span style="color:#4f9ef8;">CRM</span></h1>
       </td></tr>
       <tr><td style="padding:36px 40px;">
-        <p style="margin:0 0 12px;font-size:16px;color:#333;">Hi <strong>${name}</strong>,</p>
+        <p style="margin:0 0 12px;font-size:16px;color:#333;">Hi <strong>${escapeHtml(name)}</strong>,</p>
         <p style="margin:0 0 24px;font-size:15px;color:#555;">Your email verification code is:</p>
         <div style="text-align:center;margin:24px 0;">
           <span style="font-size:40px;font-weight:700;letter-spacing:12px;color:#1a2e4a;background:#f0f4ff;padding:16px 28px;border-radius:10px;border:2px solid #dbe4ff;display:inline-block;">${otp}</span>
@@ -43,7 +58,7 @@ async function sendOtpEmail(email, name, otp) {
 
     await transporter.sendMail({
       from: `"LeadForge CRM" <${process.env.EMAIL_FROM}>`,
-      to: `"${name}" <${email}>`,
+      to: { name, address: email },
       subject: `${otp} is your LeadForge verification code`,
       text: `Hi ${name},\n\nYour OTP is: ${otp}\n\nValid for 10 minutes.`,
       html,
@@ -342,7 +357,7 @@ async function forgotPassword(req, res) {
         <h1 style="margin:0;color:#fff;font-size:24px;font-weight:700;">LeadForge <span style="color:#4f9ef8;">CRM</span></h1>
       </td></tr>
       <tr><td style="padding:36px 40px;">
-        <p style="margin:0 0 12px;font-size:16px;color:#333;">Hi <strong>${user.name}</strong>,</p>
+        <p style="margin:0 0 12px;font-size:16px;color:#333;">Hi <strong>${escapeHtml(user.name)}</strong>,</p>
         <p style="margin:0 0 24px;font-size:15px;color:#555;">We received a request to reset your password. Your verification code is:</p>
         <div style="text-align:center;margin:24px 0;">
           <span style="font-size:40px;font-weight:700;letter-spacing:12px;color:#1a2e4a;background:#f0f4ff;padding:16px 28px;border-radius:10px;border:2px solid #dbe4ff;display:inline-block;">${otp}</span>
@@ -358,7 +373,7 @@ async function forgotPassword(req, res) {
 
     await transporter.sendMail({
       from: `"LeadForge CRM" <${process.env.EMAIL_FROM}>`,
-      to: `"${user.name}" <${email}>`,
+      to: { name: user.name, address: email },
       subject: `${otp} is your LeadForge password reset code`,
       text: `Hi ${user.name},\n\nYour password reset OTP is: ${otp}\n\nValid for 10 minutes.`,
       html,
@@ -433,7 +448,11 @@ async function resetPassword(req, res) {
       return error(res, 'Invalid or expired reset request. Please start over.', 400);
     }
 
-    if (record.resetToken !== resetToken) {
+    // Compared byte-for-byte in constant time. `!==` stops at the first byte
+    // that differs, so how long the answer takes leaks how much of the token
+    // was right — and a caller who can measure that can rebuild a 64-character
+    // token one character at a time instead of guessing all of it at once.
+    if (!timingSafeEqualStr(record.resetToken, resetToken)) {
       return error(res, 'Invalid reset token.', 400);
     }
 
